@@ -214,11 +214,14 @@ def _fetch_major_grid_options(page: int, show_count: int, query: str, extra: dic
     college_id = str((extra or {}).get("jg_id_list[0]") or "").strip()
     if college_id:
         data["jg_id"] = college_id
-    return http_post(
-        url=base_url + "/jwglxt/grid/grid_cxCommonSelectList.html?gnmkdm=N253512",
-        data=data,
-        timeout=REQ_TIMEOUT["filter"],
-    ).json()
+    return response_json(
+        http_post(
+            url=base_url + "/jwglxt/grid/grid_cxCommonSelectList.html?gnmkdm=N253512",
+            data=data,
+            timeout=REQ_TIMEOUT["filter"],
+        ),
+        "专业列表",
+    )
 
 
 def fetch_filter_options(option_type, page=1, show_count=20, query="", extra=None):
@@ -245,9 +248,10 @@ def fetch_filter_options(option_type, page=1, show_count=20, query="", extra=Non
         if query_field:
             path = _with_query_param(path, query_field, query)
     data.update(extra)
-    return http_post(
-        url=base_url + path, data=data, timeout=REQ_TIMEOUT["filter"]
-    ).json()
+    return response_json(
+        http_post(url=base_url + path, data=data, timeout=REQ_TIMEOUT["filter"]),
+        f"筛选选项({option_type})",
+    )
 
 
 def _format_request_path(url: str) -> str:
@@ -404,6 +408,83 @@ def http_get(url: str, **kwargs):
 
 def http_post(url: str, **kwargs):
     return _request("POST", url, **kwargs)
+
+
+class JwxtError(RuntimeError):
+    """教务接口返回了非预期数据（非 JSON、结构不符等）。"""
+
+
+class SessionExpiredError(JwxtError):
+    """正方教务会话过期。
+
+    正方在会话失效时并不会返回错误码，而是返回 HTTP 200 + 登录页 HTML。
+    任何把这种响应当成正常数据继续解析的做法都会静默产出一个空结果
+    （0 门课 / 空教学班），所以统一在这里显式抛错。
+    """
+
+
+_LOGIN_PAGE_SNIFF_LIMIT = 20000
+
+
+def looks_like_login_page(response) -> bool:
+    """判断响应体是否是正方登录页（会话过期的唯一信号）。"""
+    try:
+        text = response.text or ""
+    except Exception:
+        return False
+    if not text:
+        return False
+    head = text[:_LOGIN_PAGE_SNIFF_LIMIT]
+    if not re.search(r"<form|<input", head, flags=re.I):
+        return False
+    if re.search(r"login_slogin\.html", head, flags=re.I) and re.search(
+        r"<form", head, flags=re.I
+    ):
+        return True
+    has_password_input = re.search(r"type=['\"]password['\"]", head, flags=re.I)
+    has_account_input = re.search(
+        r"(?:id|name)=['\"](?:yhm|mm)['\"]", head, flags=re.I
+    )
+    return bool(has_password_input and has_account_input)
+
+
+def ensure_session_valid(response, context: str = "请求"):
+    """会话过期（HTTP 200 登录页）时抛 SessionExpiredError，否则原样返回。"""
+    global is_authenticated
+    if not looks_like_login_page(response):
+        return response
+    is_authenticated = False
+    message = f"{context}：教务会话已过期（返回登录页），请重新登录后重试"
+    _log_request_event(
+        {
+            "type": "business",
+            "level": "error",
+            "phase": "finish",
+            "message": message,
+            "ok": False,
+            "status": getattr(response, "status_code", None),
+            "detail": {
+                "url": getattr(response, "url", ""),
+                "responseBody": _truncate_text(getattr(response, "text", ""), 2000),
+                "error": "session expired: received login page instead of data",
+            },
+        }
+    )
+    raise SessionExpiredError(message)
+
+
+def response_json(response, context: str = "请求"):
+    """解析 JSON 响应；登录页与会话过期会显式抛错而不是静默返回空数据。"""
+    ensure_session_valid(response, context)
+    try:
+        return response.json()
+    except ValueError as exc:
+        content_type = (response.headers or {}).get("Content-Type", "")
+        snippet = _truncate_text(response.text or "", 200).replace("\n", " ")
+        raise JwxtError(
+            f"{context}返回非 JSON 数据（HTTP {response.status_code}"
+            f"{', ' + content_type if content_type else ''}）：{snippet}"
+        ) from exc
 
 
 def rsa_encryption(n, e, msg):
@@ -584,7 +665,7 @@ def do_login(log_func, debug_func):
         res = http_get(public_key, headers=header, timeout=REQ_TIMEOUT["login"])
         if res.status_code != 200:
             res = http_get(public_key, headers=header, timeout=REQ_TIMEOUT["login"])
-        key = res.json()
+        key = response_json(res, "登录公钥")
         mm = base64.b64encode(
             rsa_encryption(key["modulus"], key["exponent"], PASSWORD)
         ).decode()
@@ -612,9 +693,12 @@ def fetch_big_list(log_func, debug_func):
     global bh_id, xsbj, njdm_id, xkxnm, xkxqm, xqh_id, jg_id, zyfx_id, xbm
     global xslbdm, mzm, xz, ccdm, max_credit_limit, current_credit_display, xkly, xklc
     try:
-        text = http_get(
-            base_url + "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512",
-            timeout=REQ_TIMEOUT["big_list"],
+        text = ensure_session_valid(
+            http_get(
+                base_url + "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512",
+                timeout=REQ_TIMEOUT["big_list"],
+            ),
+            "选课首页",
         ).text
         if "您不在可选课名单中" in text:
             log_func("错误：当前不在选课名单中")
@@ -663,13 +747,17 @@ def fetch_big_list(log_func, debug_func):
                     if xklc_match and xklc_match[0]:
                         xklc = xklc_match[0]
                         debug_func(f"选课轮次 xklc={xklc}")
+                except SessionExpiredError:
+                    raise
                 except Exception:
                     debug_func("获取选课轮次失败，沿用默认 xklc")
                 debug_func("页面参数解析成功")
-            except Exception:
-                log_func("解析页面参数失败，请检查是否登录")
-                debug_func("参数解析失败")
-                return []
+            except SessionExpiredError:
+                raise
+            except Exception as exc:
+                raise JwxtError(
+                    f"解析选课首页参数失败（可能登录态无效或页面结构变更）: {exc}"
+                ) from exc
         lst = re.findall(r'onclick="queryCourse\((.*)\)', text)
         if lst:
             lst = [item.replace("'", "").split(",")[1:] for item in lst]
@@ -696,6 +784,8 @@ def fetch_big_list(log_func, debug_func):
                 first_xkkz_xh[0] if first_xkkz_xh else "",
             ]]
         return []
+    except JwxtError:
+        raise
     except Exception as exc:
         log_func(f"获取列表异常: {exc}")
         debug_func(f"获取大类异常: {exc}")
@@ -757,33 +847,36 @@ def fetch_small_list(target, log_func, debug_func, page=1, remote_filters=None):
     }
     data.update(build_remote_filter_params(remote_filters))
     try:
-        req = http_post(
-            url=base_url
-            + "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbPartDisplay.html?gnmkdm=N253512",
-            data=data,
-            timeout=REQ_TIMEOUT["small_list"],
-        ).json()
-        ret_data = {}
-        for clz in req.get("tmpList", []):
-            ret_data.setdefault(clz["kch_id"], []).append(clz)
-        item_count = len(req.get("tmpList", []))
-        return {
-            "courses": ret_data,
-            "page": page,
-            "count": item_count,
-            "has_more": item_count >= COURSE_PAGE_SIZE,
-            "next_page": page + 1,
-        }
+        req = response_json(
+            http_post(
+                url=base_url
+                + "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbPartDisplay.html?gnmkdm=N253512",
+                data=data,
+                timeout=REQ_TIMEOUT["small_list"],
+            ),
+            f"课程列表({target[0]} 第{page}页)",
+        )
+    except SessionExpiredError:
+        raise
+    except requests.Timeout as exc:
+        raise JwxtError(
+            f"获取课程列表超时（{target[0]} 第{page}页），请稍后重试"
+        ) from exc
+    except JwxtError:
+        raise
     except Exception as exc:
-        log_func(f"获取课程详情失败: {exc}")
-        debug_func(f"获取小类异常: {exc}")
-        return {
-            "courses": {},
-            "page": page,
-            "count": 0,
-            "has_more": False,
-            "next_page": page,
-        }
+        raise JwxtError(f"获取课程列表失败（{target[0]} 第{page}页）: {exc}") from exc
+    ret_data = {}
+    for clz in req.get("tmpList", []):
+        ret_data.setdefault(clz["kch_id"], []).append(clz)
+    item_count = len(req.get("tmpList", []))
+    return {
+        "courses": ret_data,
+        "page": page,
+        "count": item_count,
+        "has_more": item_count >= COURSE_PAGE_SIZE,
+        "next_page": page + 1,
+    }
 
 
 def fetch_class_detail_and_plan(
@@ -837,15 +930,22 @@ def fetch_class_detail_and_plan(
     }
     data.update(build_remote_filter_params(remote_filters))
     try:
-        return http_post(
-            url=base_url
-            + "/jwglxt/xsxk/zzxkyzbjk_cxJxbWithKchZzxkYzb.html?gnmkdm=N253512",
-            data=data,
-            timeout=REQ_TIMEOUT["class_detail"],
-        ).json()
+        return response_json(
+            http_post(
+                url=base_url
+                + "/jwglxt/xsxk/zzxkyzbjk_cxJxbWithKchZzxkYzb.html?gnmkdm=N253512",
+                data=data,
+                timeout=REQ_TIMEOUT["class_detail"],
+            ),
+            f"教学班列表(KCH={kch_id})",
+        )
     except requests.Timeout:
         debug_func(f"!!! TIMEOUT (KCH={kch_id}) - 可能被Ban或网络卡顿 !!!")
         return None
+    except SessionExpiredError:
+        raise
+    except JwxtError:
+        raise
     except Exception as exc:
         debug_func(f"查询详情异常: {exc}")
         return None
@@ -880,6 +980,8 @@ def execute_choose(
             data=data,
             timeout=REQ_TIMEOUT["choose"],
         )
+    except SessionExpiredError:
+        raise
     except Exception as exc:
         debug_func(f"选课请求异常: {exc}")
         return None
@@ -900,6 +1002,8 @@ def execute_withdraw(jxb_id, kch_id, debug_func):
             data=data,
             timeout=REQ_TIMEOUT["withdraw"],
         )
+    except SessionExpiredError:
+        raise
     except Exception as exc:
         debug_func(f"退课请求异常: {exc}")
         return None
@@ -969,6 +1073,7 @@ def fetch_course_detail(kch_id, debug_func=print):
             data={"kch_id": kch_id},
             timeout=REQ_TIMEOUT["course_detail"],
         )
+        ensure_session_valid(resp, f"课程详情(KCH={kch_id})")
         text = resp.text
         result = {}
         for label, raw_val in _TD_ROW_RE.findall(text):
@@ -979,7 +1084,13 @@ def fetch_course_detail(kch_id, debug_func=print):
             key = _COURSE_DETAIL_FIELDS.get(label.strip())
             if key:
                 result[key] = _strip_tags(raw_val)
+        if not result:
+            raise JwxtError(
+                f"课程详情解析为空(KCH={kch_id})，可能页面结构变更或会话异常"
+            )
         return result
+    except JwxtError:
+        raise
     except Exception as exc:
         debug_func(f"查询课程详情异常: {exc}")
         return None
@@ -993,13 +1104,20 @@ def fetch_teacher_detail(jgh_id, kch_id, debug_func=print):
             data={"jgh_id": jgh_id, "kch_id": kch_id},
             timeout=REQ_TIMEOUT["teacher_detail"],
         )
+        ensure_session_valid(resp, f"教师详情(JGH={jgh_id})")
         text = resp.text
         result = {}
         for label, raw_val in _LABEL_VALUE_RE.findall(text):
             key = _TEACHER_DETAIL_FIELDS.get(label.strip())
             if key:
                 result[key] = _strip_tags(raw_val)
+        if not result:
+            raise JwxtError(
+                f"教师详情解析为空(JGH={jgh_id})，可能页面结构变更或会话异常"
+            )
         return result
+    except JwxtError:
+        raise
     except Exception as exc:
         debug_func(f"查询教师详情异常: {exc}")
         return None
@@ -1014,6 +1132,7 @@ def fetch_academic_course_basic_info(kch_id, debug_func=print):
             + f"/jwglxt/jxjhgl/common_cxKcJbxx.html?id={kch_id}&time={ts}&gnmkdm=N105515"
         )
         resp = http_post(url, timeout=REQ_TIMEOUT["course_detail"])
+        ensure_session_valid(resp, f"学业课程基本信息(KCH={kch_id})")
         text = resp.text
 
         result = {"kchId": kch_id}
@@ -1078,6 +1197,8 @@ def fetch_academic_course_basic_info(kch_id, debug_func=print):
             ]
 
         return result
+    except JwxtError:
+        raise
     except Exception as exc:
         debug_func(f"查询学业课程基本信息异常: {exc}")
         return None
@@ -1114,12 +1235,19 @@ def fetch_choosed_list(log_func=None, debug_func=None):
         "xkly": xkly,
     }
     try:
-        return http_post(
-            url=base_url
-            + "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbChoosedDisplay.html?gnmkdm=N253512",
-            data=data,
-            timeout=REQ_TIMEOUT["choosed_list"],
-        ).json()
+        return response_json(
+            http_post(
+                url=base_url
+                + "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbChoosedDisplay.html?gnmkdm=N253512",
+                data=data,
+                timeout=REQ_TIMEOUT["choosed_list"],
+            ),
+            "已选课程列表",
+        )
+    except SessionExpiredError:
+        raise
+    except JwxtError:
+        raise
     except Exception as exc:
         if log_func:
             log_func(f"获取已选课程失败: {exc}")
@@ -1391,12 +1519,19 @@ def fetch_academic_node_courses(
     if debug_func:
         debug_func(f"POST 学业情况课程明细: {node_id}")
     try:
-        courses = http_post(
-            base_url + f"/jwglxt/xsxy/{endpoint}?gnmkdm=N105515",
-            data=payload,
-            timeout=REQ_TIMEOUT["academic_detail"],
-        ).json()
+        courses = response_json(
+            http_post(
+                base_url + f"/jwglxt/xsxy/{endpoint}?gnmkdm=N105515",
+                data=payload,
+                timeout=REQ_TIMEOUT["academic_detail"],
+            ),
+            f"学业课程明细({node_id})",
+        )
         return [normalize_academic_course(item) for item in courses or []]
+    except SessionExpiredError:
+        raise
+    except JwxtError:
+        raise
     except Exception:
         return []
 
@@ -1422,7 +1557,7 @@ def fetch_academic_gpa_detail(xh_id="", log_func=None, debug_func=None):
             data=data,
             timeout=REQ_TIMEOUT["academic_detail"],
         )
-        result = resp.json()
+        result = response_json(resp, "GPA 明细")
         items = result.get("items", [])
         return [
             {
@@ -1434,6 +1569,10 @@ def fetch_academic_gpa_detail(xh_id="", log_func=None, debug_func=None):
             }
             for item in items
         ]
+    except SessionExpiredError:
+        raise
+    except JwxtError:
+        raise
     except Exception as exc:
         if log_func:
             log_func(f"获取 GPA 明细失败: {exc}")
@@ -1444,12 +1583,17 @@ def fetch_academic_gpa_detail(xh_id="", log_func=None, debug_func=None):
 
 def fetch_academic_status(tree_only=False, log_func=None, debug_func=None):
     try:
-        page = http_get(
-            base_url
-            + "/jwglxt/xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default",
-            timeout=REQ_TIMEOUT["academic_status"],
+        page = ensure_session_valid(
+            http_get(
+                base_url
+                + "/jwglxt/xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default",
+                timeout=REQ_TIMEOUT["academic_status"],
+            ),
+            "学业情况页面",
         ).text
         parsed = parse_academic_page(page)
+        if not parsed.get("nodes") and not parsed.get("params"):
+            raise JwxtError("学业情况页面解析为空，可能页面结构变更或登录态异常")
         params = parsed["params"]
         parsed["rawDetailJson"] = []
         if not tree_only:
@@ -1461,11 +1605,14 @@ def fetch_academic_status(tree_only=False, log_func=None, debug_func=None):
                 if debug_func:
                     debug_func(f"POST 学业情况课程明细: {node['name']}")
                 try:
-                    courses = http_post(
-                        base_url + f"/jwglxt/xsxy/{endpoint}?gnmkdm=N105515",
-                        data=payload,
-                        timeout=REQ_TIMEOUT["academic_detail"],
-                    ).json()
+                    courses = response_json(
+                        http_post(
+                            base_url + f"/jwglxt/xsxy/{endpoint}?gnmkdm=N105515",
+                            data=payload,
+                            timeout=REQ_TIMEOUT["academic_detail"],
+                        ),
+                        f"学业课程明细({node['name']})",
+                    )
                     node["courses"] = [
                         normalize_academic_course(item) for item in courses or []
                     ]
@@ -1478,10 +1625,16 @@ def fetch_academic_status(tree_only=False, log_func=None, debug_func=None):
                             "response": courses or [],
                         }
                     )
-                except Exception:
+                except SessionExpiredError:
+                    raise
+                except JwxtError as exc:
+                    if debug_func:
+                        debug_func(f"节点课程明细异常: {exc}")
                     node["courses"] = []
         parsed.pop("flatNodes", None)
         return parsed
+    except JwxtError:
+        raise
     except Exception as exc:
         if log_func:
             log_func(f"获取学业情况失败: {exc}")

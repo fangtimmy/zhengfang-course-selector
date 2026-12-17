@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from jwxt import core
 from jwxt.web.service import JWXTWebService
 
 
@@ -137,10 +138,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._write_json(SERVICE.list_grab_tasks())
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
-        except PermissionError as exc:
-            self._write_json({"error": str(exc)}, status=HTTPStatus.UNAUTHORIZED)
         except Exception as exc:
-            self._write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            self._write_api_error(exc)
 
     def _handle_api_post(self, parsed):
         try:
@@ -188,10 +187,29 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._write_json(SERVICE.start_grab_task(payload))
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
-        except PermissionError as exc:
-            self._write_json({"error": str(exc)}, status=HTTPStatus.UNAUTHORIZED)
         except Exception as exc:
-            self._write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            self._write_api_error(exc)
+
+    def _write_api_error(self, exc):
+        if isinstance(exc, core.SessionExpiredError):
+            self._write_json(
+                {"error": str(exc), "code": "session_expired"},
+                status=HTTPStatus.UNAUTHORIZED,
+            )
+            return
+        if isinstance(exc, PermissionError):
+            self._write_json(
+                {"error": str(exc), "code": "unauthorized"},
+                status=HTTPStatus.UNAUTHORIZED,
+            )
+            return
+        if isinstance(exc, core.JwxtError):
+            self._write_json(
+                {"error": str(exc), "code": "jwxt_error"},
+                status=HTTPStatus.BAD_GATEWAY,
+            )
+            return
+        self._write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
     def _serve_static(self, path: str):
         rel = path.lstrip("/") or "index.html"

@@ -643,9 +643,30 @@ class GrabTaskMixin:
             "events": task.get("events", [])[-20:],
         }
 
+    def _fail_tasks_for_expired_session(self, message: str):
+        for task in list(self.grab_tasks.values()):
+            if task.get("status") not in ("running", "waiting"):
+                continue
+            task["status"] = "failed"
+            task["progress"] = message
+            task["lastError"] = message
+            self._add_task_event(task, message)
+        self._publish_grab_state()
+
     def _scheduler_tick(self):
         with self.lock:
             if not self.mod.is_authenticated:
+                pending = any(
+                    task.get("status") in ("running", "waiting")
+                    for task in self.grab_tasks.values()
+                )
+                if pending:
+                    self._fail_tasks_for_expired_session(
+                        "教务会话已过期，抢课已停止，请重新登录后重新创建任务"
+                    )
+                    self._log_business(
+                        "教务会话已过期，抢课任务已停止", level="error"
+                    )
                 return
             now = time.time()
             for task in list(self.grab_tasks.values()):
@@ -668,7 +689,17 @@ class GrabTaskMixin:
                     continue
                 if now - task["lastTickAt"] < task["tickInterval"]:
                     continue
-                self._run_grab_task_tick(task, now)
+                try:
+                    self._run_grab_task_tick(task, now)
+                except self.mod.SessionExpiredError as exc:
+                    task["status"] = "failed"
+                    task["progress"] = f"会话过期: {exc}"
+                    task["lastError"] = str(exc)
+                    self._add_task_event(task, f"会话过期停止: {exc}")
+                    self._log_business(
+                        f"抢课失败 {task['id']}: {exc}", level="error"
+                    )
+                    self._publish_grab_state()
 
     def _run_grab_task_tick(self, task: dict, now: float):
         task["lastTickAt"] = now
@@ -688,6 +719,8 @@ class GrabTaskMixin:
         for course_target in task["candidateCourses"]:
             try:
                 data = self._fetch_classes_for_task(task, course_target)
+            except self.mod.SessionExpiredError:
+                raise
             except Exception as exc:
                 task["lastError"] = str(exc)
                 if task.get("errorPolicy") == "stop":
@@ -791,6 +824,8 @@ class GrabTaskMixin:
             return self.fetch_classes(
                 course_target["categoryId"], course_target["kchId"]
             )
+        except self.mod.SessionExpiredError:
+            raise
         except Exception:
             if task.get("errorPolicy") != "retry_once":
                 raise

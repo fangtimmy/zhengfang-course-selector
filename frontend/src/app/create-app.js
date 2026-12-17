@@ -12,7 +12,14 @@ import { createTreeFeature } from "../features/tree/tree.js";
 export function createApp() {
   const app = {
     state,
-    showError,
+    showError: (error) => {
+      // 会话过期时正方只返回登录页，前端必须主动回到登录界面并告知原因。
+      if (error?.code === "session_expired") {
+        state.auth.loginVisible = true;
+        state.auth.loginStatus = error.message || "教务会话已过期，请重新登录";
+      }
+      showError(error);
+    },
     stateHelpers: { courseExceedsCredit },
   };
   const getApp = () => app;

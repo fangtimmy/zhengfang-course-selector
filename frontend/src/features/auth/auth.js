@@ -53,6 +53,9 @@ export function createAuthFeature({ state, getApp }) {
       return;
     }
     state.auth.loginVisible = true;
+    if (state.bootstrap.sessionExpired) {
+      setLoginStatus("教务会话已过期，请重新登录");
+    }
   }
 
   async function doLogin(useSavedOverride = false) {

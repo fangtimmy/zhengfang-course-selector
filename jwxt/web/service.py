@@ -163,11 +163,23 @@ class JWXTWebService(GrabTaskMixin):
         with self.lock:
             saved = self.mod.load_saved_credentials()
             authenticated = bool(self.mod.is_authenticated)
-            categories = (
-                self.fetch_categories(refresh=False) if authenticated else {"items": []}
-            )
-            timetable = self.fetch_timetable(refresh=False) if authenticated else None
-            tree = self.tree_state() if authenticated else {"items": []}
+            session_expired = False
+            categories = {"items": []}
+            timetable = None
+            tree = {"items": []}
+            if authenticated:
+                try:
+                    categories = self.fetch_categories(refresh=False)
+                    timetable = self.fetch_timetable(refresh=False)
+                    tree = self.tree_state()
+                except core.SessionExpiredError as exc:
+                    # 会话已在服务端失效：不要直接 500/401，回到登录页并告知原因。
+                    session_expired = True
+                    authenticated = False
+                    self._log_business(f"会话已过期: {exc}", level="error")
+                    categories = {"items": []}
+                    timetable = None
+                    tree = {"items": []}
             return {
                 "addressChoices": [
                     {"id": choice_id, "url": url, "description": desc}
@@ -181,6 +193,7 @@ class JWXTWebService(GrabTaskMixin):
                     else "",
                 },
                 "authenticated": authenticated,
+                "sessionExpired": session_expired,
                 "sessionManagedByBackend": True,
                 "baseUrl": self.mod.base_url,
                 "disableSslVerify": self.disable_ssl_verify,
@@ -341,6 +354,12 @@ class JWXTWebService(GrabTaskMixin):
             self._log_info(f"Cookie 登录成功：{label}")
             try:
                 categories = self.fetch_categories(refresh=True)
+            except core.SessionExpiredError:
+                setattr(self.mod, "is_authenticated", False)
+                self._log_business(
+                    "Cookie 登录失败：拉取课程大类时被重定向到登录页", level="error"
+                )
+                return {"ok": False, "message": "Cookie 无效或会话已过期"}
             except Exception:
                 categories = {"items": []}
             timetable = self.fetch_timetable(refresh=True)
@@ -708,6 +727,11 @@ class JWXTWebService(GrabTaskMixin):
                 self._log_renderable,
                 self._log_debug,
             )
+            if class_list_req is None:
+                # 请求异常（非“该课程无教学班”）：必须显式报错，不能显示空列表。
+                raise core.JwxtError(
+                    f"加载教学班失败: {kch_id or '-'}（请求异常，详见日志）"
+                )
             final_data = (
                 []
                 if not class_list_req
@@ -1000,9 +1024,11 @@ class JWXTWebService(GrabTaskMixin):
                 "payload": {"error": "请求失败"},
                 "timetable": self.fetch_timetable(refresh=True),
             }
+        # 会话过期时正方返回 HTTP 200 + 登录页 HTML；不能当成操作成功。
+        core.ensure_session_valid(res, action)
         try:
-            payload = res.json()
-        except Exception:
+            payload = core.response_json(res, action)
+        except core.JwxtError:
             payload = {"raw": res.text}
         ok, message = self._parse_operation_result(payload, res)
         if ok:
