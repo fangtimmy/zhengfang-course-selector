@@ -34,7 +34,7 @@ export type PlanItem = Omit<
 };
 export type Candidate = ScheduleState["candidates"][number];
 export type FiltersState = AppState["academicFilters"];
-export type AuthResult = Awaited<ReturnType<Session["login"]>>;
+export type AccountList = ReturnType<Session["accounts"]>;
 export type CoursePage = Awaited<ReturnType<Courses["page"]>>;
 export type AcademicStatus = Awaited<ReturnType<Academic["status"]>>;
 export type AcademicNode = AcademicStatus["nodes"][number];

@@ -22,8 +22,8 @@ export function AddressSelect({ workspace = false }: { workspace?: boolean }) {
   function change(next: string | null) {
     if (!next) return;
     if (next === "__test__") return void app.auth.testLoginAddresses().catch(app.showError);
+    if (workspace && next !== bootstrap?.baseUrl) app.auth.showLogin("password");
     state.auth.baseUrl = next;
-    if (workspace && next !== bootstrap?.baseUrl) state.auth.loginVisible = true;
   }
   return (
     <Select value={value ?? ""} onValueChange={change} disabled={auth.pending}>

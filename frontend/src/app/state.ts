@@ -20,7 +20,7 @@ import type {
 } from "./types";
 import { proxy } from "valtio";
 
-export const state = proxy({
+const initialState = () => ({
   bootstrap: null as Bootstrap | null,
   auth: {
     loginVisible: true,
@@ -123,6 +123,21 @@ export const state = proxy({
   logDetailKey: null as string | null,
   logEntries: new Map<string, LogEntry>(),
 });
+
+export const state = proxy(initialState());
+
+export function resetWorkspace() {
+  const fresh = initialState();
+  // The scheduler keeps a reference to this proxy across account changes.
+  Object.assign(state.schedule, fresh.schedule);
+  Object.assign(state, fresh, {
+    schedule: state.schedule,
+    auth: state.auth,
+    bootstrap: state.bootstrap,
+    sidebarCollapsed: state.sidebarCollapsed,
+    timetableDisplay: state.timetableDisplay,
+  });
+}
 
 export function selectedCourseIds() {
   return new Set(state.timetable.selectedCourseIds || []);

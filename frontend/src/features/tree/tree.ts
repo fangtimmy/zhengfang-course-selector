@@ -18,7 +18,7 @@ import { createTreeRenderer } from "./render";
 
 export function createTreeFeature({ state, getApp }: Feature) {
   const emptyBucket = { courseIds: [], courses: [], hasMore: false, nextPage: 1, loaded: false };
-  const COURSE_TABS_KEY = "jwxt:course-tabs:v1";
+  const tabsKey = () => "jwxt:course-tabs:v1:" + state.bootstrap?.activeAccountId;
 
   function selectionStateValue(value: string | undefined) {
     return value === "include" || value === "exclude" ? value : "inherit";
@@ -287,11 +287,17 @@ export function createTreeFeature({ state, getApp }: Feature) {
       nextCourseTabId: state.nextCourseTabId,
       courseTabs: state.courseTabs.map(serializeTab),
     };
-    window.localStorage.setItem(COURSE_TABS_KEY, JSON.stringify(payload));
+    if (state.bootstrap?.activeAccountId) window.localStorage.setItem(tabsKey(), JSON.stringify(payload));
   }
 
   function restoreSavedTabs() {
-    const raw = window.localStorage.getItem(COURSE_TABS_KEY);
+    if (!state.bootstrap?.activeAccountId) return ensureDefaultTab();
+    const legacy = "jwxt:course-tabs:v1";
+    if (!window.localStorage.getItem(tabsKey()) && window.localStorage.getItem(legacy)) {
+      window.localStorage.setItem(tabsKey(), window.localStorage.getItem(legacy)!);
+      window.localStorage.removeItem(legacy);
+    }
+    const raw = window.localStorage.getItem(tabsKey());
     if (!raw) {
       ensureDefaultTab();
       return;

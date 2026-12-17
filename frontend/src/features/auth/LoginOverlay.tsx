@@ -1,3 +1,4 @@
+import { AccountRows } from "./Accounts";
 import { TaskStatus } from "../jobs/JobPanel";
 import { useCallback } from "react";
 import { useSnapshot } from "valtio";
@@ -18,7 +19,7 @@ import { XIcon } from "lucide-react";
 export function LoginOverlay() {
   const app = useAppContext();
   const snap = useSnapshot(state);
-  const savedAvailable = Boolean(snap.bootstrap?.savedCredentials?.available);
+  const savedAvailable = Boolean(snap.bootstrap?.accounts.length);
   const tab = snap.auth.loginTab;
   const defaultTab = savedAvailable ? "saved" : "password";
   const activeTab = tab === "saved" && !savedAvailable ? defaultTab : tab || defaultTab;
@@ -49,7 +50,7 @@ export function LoginOverlay() {
 
   return (
     <div id="login-overlay" className={cx("overlay", { "!hidden": !snap.auth.loginVisible })}>
-      <Card className="relative w-[420px]">
+      <Card className="relative w-[420px] max-w-[95vw] max-h-[95dvh] overflow-y-auto">
         <CardPanel>
           {snap.bootstrap?.authenticated && (
             <Button
@@ -57,8 +58,11 @@ export function LoginOverlay() {
               className="absolute top-1.5 right-1.5 min-w-7 h-7 p-0"
               onClick={() => {
                 state.auth.loginVisible = false;
+                state.auth.cookieInput = "";
+                state.auth.password = "";
               }}
               aria-label="关闭"
+              disabled={snap.auth.pending}
             >
               <XIcon />
             </Button>
@@ -91,36 +95,19 @@ export function LoginOverlay() {
             value={activeTab}
             onValueChange={(v) => {
               state.auth.loginTab = v;
+              state.auth.loginStatus = "";
             }}
           >
             <TabsList>
               <TabsTab value="saved" disabled={!savedAvailable}>
-                一键登录
+                我的账号
               </TabsTab>
               <TabsTab value="password">账号密码</TabsTab>
               <TabsTab value="cookie">Cookie</TabsTab>
             </TabsList>
           </Tabs>
 
-          {activeTab === "saved" && (
-            <div className="flex flex-col">
-              {savedAvailable && snap.bootstrap?.savedCredentials && (
-                <div className="flex items-center gap-1.5 justify-between mb-3 p-2.5 border border-border bg-background">
-                  <span className="text-muted-foreground">已保存账号</span>
-                  <Button
-                    variant="default"
-                    id="saved-login-button"
-                    loading={snap.auth.pending}
-                    onClick={() => app.auth.doLogin(true).catch(app.showError)}
-                  >
-                    以 {snap.bootstrap.savedCredentials.studentNumber} 登录
-                  </Button>
-                  {snap.auth.pending ? <TaskStatus login /> : snap.auth.loginStatus}
-                </div>
-              )}
-            </div>
-          )}
-
+          {activeTab === "saved" && <AccountRows />}
           {activeTab === "password" && (
             <div className="flex flex-col">
               <div className="grid gap-1.5 mb-3">
@@ -152,9 +139,6 @@ export function LoginOverlay() {
                 >
                   账号密码登录
                 </Button>
-                <span id="login-status" className="text-muted-foreground">
-                  {snap.auth.pending ? <TaskStatus login /> : snap.auth.loginStatus}
-                </span>
               </div>
             </div>
           )}
@@ -183,12 +167,16 @@ export function LoginOverlay() {
                 >
                   Cookie 登录
                 </Button>
-                <span id="login-status" className="text-muted-foreground">
-                  {snap.auth.pending ? <TaskStatus login /> : snap.auth.loginStatus}
-                </span>
               </div>
             </div>
           )}
+          <div
+            id="login-status"
+            className="mt-2 text-xs text-muted-foreground empty:hidden"
+            aria-live="polite"
+          >
+            {snap.auth.pending ? <TaskStatus login /> : snap.auth.loginStatus}
+          </div>
         </CardPanel>
       </Card>
     </div>

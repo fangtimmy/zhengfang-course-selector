@@ -4,7 +4,7 @@ import { useSnapshot } from "valtio";
 import { useAppContext } from "../app/app-context";
 import { state } from "../app/state";
 import { Button } from "../components/ui/button";
-import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "../components/ui/select";
+import { AccountMenu } from "../features/auth/Accounts";
 import { Tabs, TabsList, TabsTab } from "../components/ui/tabs";
 import { WorkspaceTabs } from "../features/tree/WorkspaceTabs";
 import { RightPane } from "./RightPane";
@@ -14,18 +14,12 @@ import {
   GraduationCap,
   PanelRightClose,
   PanelRightOpen,
-  Repeat,
   Wand2,
 } from "lucide-react";
 
 export function AppShell() {
   const app = useAppContext();
   const snap = useSnapshot(state);
-
-  function accountLabel() {
-    const studentNumber = snap.bootstrap?.studentNumber;
-    return snap.bootstrap?.authenticated ? studentNumber || "已登录" : "未登录账号";
-  }
 
   return (
     <div className="app-shell h-dvh overflow-hidden">
@@ -58,28 +52,7 @@ export function AppShell() {
               <div className="workspace-controls flex items-center gap-1 py-[3px] px-1.5 max-lg:flex-wrap">
                 {snap.sidebarCollapsed && <TaskStatus />}
                 <AddressSelect workspace />
-                <Select
-                  id="account-action"
-                  aria-label="账号操作"
-                  onValueChange={(value) => {
-                    if (value === "show-login") {
-                      app.auth.setLoginBaseUrl(app.auth.getLoginBaseUrl());
-                      state.auth.loginVisible = true;
-                    }
-                  }}
-                >
-                  <SelectTrigger id="account-action" className="max-w-[220px] min-h-[26px] text-[13px]">
-                    <SelectValue>{accountLabel()}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value="show-login">
-                      <span className="flex items-center gap-2">
-                        <Repeat className="size-4" />
-                        <span className="truncate">切换账号</span>
-                      </span>
-                    </SelectItem>
-                  </SelectPopup>
-                </Select>
+                <AccountMenu />
                 <Button
                   variant="ghost"
                   id="toggle-sidebar"

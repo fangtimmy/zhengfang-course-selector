@@ -1,22 +1,15 @@
-import type { Feature, AuthResult, Bootstrap, Probe } from "../../app/types";
-import { apiGet, apiPost } from "../../api/client";
+import type { Feature, AccountList, Bootstrap, Probe } from "../../app/types";
+import { resetWorkspace } from "../../app/state";
+import { apiGet, apiPost, RequestError } from "../../api/client";
 
 export function createAuthFeature({ state, getApp }: Feature) {
   function setLoginStatus(text: string) {
     state.auth.loginStatus = text;
   }
 
-  function updateAuthStatus() {
-    if (state.bootstrap?.baseUrl) setLoginBaseUrl(state.bootstrap.baseUrl);
-  }
-
   function getLoginBaseUrl() {
     if (state.auth.baseUrl === "__custom__") return state.auth.customBaseUrl.trim();
     return state.auth.baseUrl;
-  }
-
-  function syncCustomAddressInput() {
-    return state.auth.baseUrl === "__custom__";
   }
 
   function updateAddressOptionLatency(url: string, ms: number) {
@@ -26,94 +19,100 @@ export function createAuthFeature({ state, getApp }: Feature) {
 
   async function updateSslVerifySetting() {
     const disableSslVerify = state.auth.disableSslVerify;
+    if (state.bootstrap?.authenticated) return;
     if (state.bootstrap) state.bootstrap.disableSslVerify = disableSslVerify;
     await apiPost("/api/settings", { disableSslVerify });
   }
 
+  let bootstrapVersion = 0;
   async function loadBootstrap() {
+    const version = ++bootstrapVersion;
+    const next = await apiGet<Bootstrap>("/api/bootstrap");
+    if (version !== bootstrapVersion) return;
     const app = getApp();
-    state.bootstrap = await apiGet<Bootstrap>("/api/bootstrap");
-    state.auth.baseUrl = state.bootstrap.baseUrl || state.bootstrap.addressChoices?.[0]?.url || "";
-    if (
-      state.bootstrap.baseUrl &&
-      !state.bootstrap.addressChoices.some((item) => item.url === state.bootstrap?.baseUrl)
-    ) {
-      state.auth.baseUrl = "__custom__";
-      state.auth.customBaseUrl = state.bootstrap.baseUrl;
+    if (state.bootstrap?.sessionId !== next.sessionId) resetWorkspace();
+    state.bootstrap = next;
+    const auth = state.auth;
+    auth.customBaseUrl = "";
+    setLoginBaseUrl(next.baseUrl);
+    auth.disableSslVerify = next.disableSslVerify;
+    auth.studentNumber = next.accounts.length === 1 ? next.accounts[0].studentNumber : "";
+    auth.password = "";
+    auth.cookieInput = "";
+    auth.saveCredentials = false;
+    auth.loginTab = next.accounts.length ? "saved" : "password";
+    auth.loginVisible = !next.authenticated;
+    setLoginStatus(next.sessionExpired ? "教务会话已过期，请重新登录" : "");
+    if (next.authenticated) {
+      app.tree.applyTreeState(next.tree);
+      if (next.timetable) state.timetable = next.timetable;
     }
-    state.auth.disableSslVerify = Boolean(state.bootstrap.disableSslVerify);
-    state.auth.studentNumber = state.bootstrap.savedCredentials?.studentNumber || "";
-    app.tree.syncSearchScopeOptions();
     app.tree.restoreSavedTabs();
-    if (state.bootstrap.authenticated) {
-      app.tree.applyTreeState(state.bootstrap.tree);
-      state.timetable = state.bootstrap.timetable || state.timetable;
-      state.auth.loginVisible = false;
-      state.auth.password = "";
-      state.auth.cookieInput = "";
-      app.tree.syncSearchScopeOptions();
-      app.tree.setFilterStatus();
-      app.tree.renderTree();
-
-      return;
-    }
-    state.auth.loginVisible = true;
-    if (state.bootstrap.sessionExpired) {
-      setLoginStatus("教务会话已过期，请重新登录");
-    }
+    app.tree.syncSearchScopeOptions();
+    app.tree.setFilterStatus();
+    app.tree.renderTree();
   }
 
-  async function login(method: "saved" | "password" | "cookie") {
-    const bootstrap = state.bootstrap;
+  function showLogin(tab = "saved") {
     const auth = state.auth;
-    if (!bootstrap || auth.pending) return;
+    setLoginBaseUrl(state.bootstrap?.baseUrl || getLoginBaseUrl());
+    auth.disableSslVerify = state.bootstrap?.disableSslVerify ?? true;
+    auth.studentNumber = "";
+    auth.password = "";
+    auth.cookieInput = "";
+    auth.saveCredentials = false;
+    auth.loginTab = tab;
+    auth.loginVisible = true;
+    setLoginStatus("");
+  }
+
+  async function changeAccount(action: () => Promise<unknown>) {
+    const auth = state.auth;
+    if (auth.pending) return;
     auth.pending = true;
-    const app = getApp();
-    setLoginStatus("正在登录…");
+    setLoginStatus("");
     try {
-      const baseUrl = getLoginBaseUrl();
-      const options = { baseUrl, disableSslVerify: auth.disableSslVerify };
-      const cookies = auth.cookieInput.trim();
-      if (method === "cookie" && !cookies) throw new Error("请粘贴 Cookie");
-      const result =
-        method === "cookie"
-          ? await apiPost<AuthResult>("/api/login/cookie", { ...options, cookies })
-          : await apiPost<AuthResult>("/api/login", {
-              ...options,
-              useSaved: method === "saved",
-              studentNumber: auth.studentNumber.trim(),
-              password: auth.password,
-              saveCredentials: auth.saveCredentials,
-            });
-      Object.assign(bootstrap, options, {
-        authenticated: true,
-        sessionExpired: false,
-        sessionId: result.sessionId,
-        studentNumber: result.studentNumber,
-        tree: result.tree,
-        timetable: result.timetable,
-        categories: result.categories,
-      });
-      if (method === "password" && auth.saveCredentials)
-        bootstrap.savedCredentials = {
-          available: true,
-          studentNumber: result.studentNumber,
-          masked: result.studentNumber.replace(/.(?=.{2})/g, "*"),
-        };
-      app.tree.restoreSavedTabs();
-      app.tree.applyTreeState(result.tree);
-      app.timetable.applyTimetable(result.timetable);
-      state.activeTab = "tree";
-      auth.loginVisible = false;
-      auth.password = "";
-      auth.cookieInput = "";
-      updateAuthStatus();
-      setLoginStatus("");
+      await action();
+      await loadBootstrap();
     } catch (error) {
-      setLoginStatus(error instanceof Error ? error.message : String(error));
+      if (error instanceof RequestError && (error.code === "session_changed" || error.code === "cancelled"))
+        await loadBootstrap();
+      if (!auth.loginVisible) getApp().showError(error);
+      else setLoginStatus(error instanceof Error ? error.message : String(error));
     } finally {
       auth.pending = false;
     }
+  }
+
+  function login(method: "password" | "cookie", accountId?: string) {
+    const auth = state.auth;
+    return changeAccount(async () => {
+      const saved = state.bootstrap?.accounts.find((a) => a.id === accountId);
+      const baseUrl = saved?.baseUrl || getLoginBaseUrl();
+      const options = { baseUrl, disableSslVerify: auth.disableSslVerify };
+      if (method === "cookie") {
+        const cookies = auth.cookieInput.trim();
+        if (!cookies) throw new Error("请粘贴 Cookie");
+        return apiPost("/api/login/cookie", { ...options, cookies });
+      }
+      if (accountId) return apiPost("/api/login", { ...options, useSaved: true, accountId });
+      return apiPost("/api/login", {
+        ...options,
+        studentNumber: auth.studentNumber.trim(),
+        password: auth.password,
+        saveCredentials: auth.saveCredentials,
+      });
+    });
+  }
+  function useAccount(accountId: string) {
+    const account = state.bootstrap?.accounts.find((a) => a.id === accountId);
+    if (!account?.loggedIn) return login("password", accountId);
+    return changeAccount(() => apiPost("/api/accounts/switch", { accountId }));
+  }
+  async function forget(accountId: string) {
+    const result = await apiPost<AccountList>("/api/accounts/forget", { accountId });
+    if (state.bootstrap?.sessionId === result.sessionId && state.bootstrap)
+      state.bootstrap.accounts = result.accounts;
   }
   async function testLoginAddresses() {
     const addresses = (state.bootstrap?.addressChoices || []).map((item) => ({
@@ -175,13 +174,13 @@ export function createAuthFeature({ state, getApp }: Feature) {
   }
 
   return {
-    setLoginStatus,
-    updateAuthStatus,
-    getLoginBaseUrl,
-    syncCustomAddressInput,
+    showLogin,
+    useAccount,
+    forget,
+    logout: () => changeAccount(() => apiPost("/api/logout", {})),
     updateSslVerifySetting,
     loadBootstrap,
-    doLogin: (useSaved = false) => login(useSaved ? "saved" : "password"),
+    doLogin: () => login("password"),
     doLoginWithCookie: () => login("cookie"),
     testLoginAddresses,
     closeSpeedModal,

@@ -36,41 +36,18 @@ export function connectEvents(app: App) {
     const rest = tasks.items.filter((j) => j.id !== job.id);
     tasks.items = [job, ...rest.filter(isActive), ...rest.filter((j) => !isActive(j)).slice(0, 40)];
   });
+  source.addEventListener("accounts", (event) => {
+    const data = JSON.parse(event.data);
+    if (state.bootstrap?.sessionId === data.sessionId && state.bootstrap)
+      state.bootstrap.accounts = data.accounts;
+  });
   source.addEventListener("session", (event) => {
     const { expired, sessionId } = JSON.parse(event.data);
     reset(sessionId, expired);
   });
   function reset(sessionId: string, expired = false) {
     if (state.bootstrap?.sessionId === sessionId) return;
-    state.timetable = {
-      entries: [],
-      selectedCourseIds: [],
-      selectedClassIds: [],
-      selectedDoJxbIds: [],
-      maxCredit: 32,
-      currentCredit: 0,
-      updatedAt: 0,
-      stale: false,
-    };
-    state.activeTab = "tree";
     tasks.items = tasks.items.filter(isActive);
-    state.logItems = [];
-    state.logEntries.clear();
-    state.academicStatus = null;
-    state.modalClass = null;
-    state.academicGpaDetail = null;
-    state.academicCourseDetail = null;
-    state.rawModalVisible = false;
-    state.filterPicker = null;
-    state.courseTabs = [];
-    state.activeCourseTabId = "default";
-    state.categories = [];
-    state.schedule.candidates = [];
-    state.academicNodeCourses = {};
-    state.filterOptions = {};
-    state.courseEntities = { categories: {}, courses: {}, classes: {} };
-    state.schedule.loaded = false;
-    app.schedule.clearPlans();
     if (!state.auth.pending) app.auth.loadBootstrap().catch(app.showError);
     if (expired) {
       state.auth.loginVisible = true;

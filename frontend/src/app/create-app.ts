@@ -14,6 +14,10 @@ export function createApp() {
   const deps = { state, getApp };
   function showAppError(error: unknown) {
     const issue = error as Error & { code?: string };
+    if (issue?.code === "session_changed") {
+      app.auth.loadBootstrap().catch(showError);
+      return;
+    }
     if (issue?.code === "session_expired") {
       state.auth.loginVisible = true;
       state.auth.loginStatus = issue.message;
@@ -37,7 +41,6 @@ export function createApp() {
     bindSplitters();
     app.tree.setFilterStatus();
     if (!state.bootstrap) await app.auth.loadBootstrap();
-    app.auth.updateAuthStatus();
     constrainLayoutVars();
     connectEvents(app);
   }
