@@ -4,15 +4,16 @@
 - 冲突判定按 (周, 日, 节) 单元格做位运算，单双周/部分周天然不冲突。
 - 默认硬规则：不冲突、每门课恰好一个班、学分上限；约束把搜索空间从
   「每个教学班选/不选」(2^N) 压缩成「每门课挑一个班」(Π 班数)。
-- 软规则按 tier 分层，层间字典序比较，层内加权求和。
-- 结果按「用户可感知的差异」归族去重（时段+老师+教室），避免同一张课表
-  因为班级号不同被当成不同方案。
+- 软规则按列表顺序逐项比较，只有前面各项都相同时才看下一项。
+- 按每门课的上课时段合并相同课表，再从同课表的不同教学班组合中选择代表。
 """
 
 from __future__ import annotations
 
 import copy
 import time
+
+from jwxt.core import SessionExpiredError
 
 MAX_WEEK = 19
 MAX_DAY = 7
@@ -22,17 +23,58 @@ TOTAL_CELLS = MAX_WEEK * CELLS_PER_WEEK
 
 WEEKDAY_LABELS = {1: "周一", 2: "周二", 3: "周三", 4: "周四", 5: "周五", 6: "周六", 7: "周日"}
 
-# 规则目录：内置规则和用户可加的规则在同一张表里，kind 只是规则的属性。
-# builtin=True 的规则默认存在、不能删除，但可以关闭或改参数。
+ALL_DAYS = range(1, MAX_DAY + 1)
+ALL_PERIODS = range(1, MAX_JIECI + 1)
+
+
+def time_cells(days, periods):
+    return [[day, period] for day in days for period in periods]
+
+
+STATUS_TYPES = ("selected", "pending")
+
+
+def timetable_status(entry):
+    return "selected" if str(entry.get("sxbj", "1")) == "1" else "pending"
+
+
+def selected_statuses(value):
+    if not isinstance(value, list):
+        return list(STATUS_TYPES)
+    return [status for status in STATUS_TYPES if status in value]
+
+
+def paired_rules(hard, soft, label, fields, hard_hint, soft_hint, *, defaults=None):
+    """两种规则使用相同的参数，转换时可以直接保留当前配置。"""
+    base = {"label": label, "params": fields, "defaults": defaults or {}}
+    return [
+        {**base, "type": hard, "kind": "hard", "counterpart": soft, "hint": hard_hint},
+        {**base, "type": soft, "kind": "soft", "counterpart": hard, "hint": soft_hint},
+    ]
+
+
+def text_rules(hard, soft, label, subject):
+    return paired_rules(
+        hard, soft, label,
+        [
+            {"key": "prefer", "kind": "textList", "label": subject, "hardLabel": "只选", "softLabel": "优先"},
+            {"key": "avoid", "kind": "textList", "label": subject, "hardLabel": "排除", "softLabel": "回避"},
+        ],
+        "只选名单中的任意一项均可，排除名单优先。",
+        "优先匹配指定内容的课程，尽量减少回避名单中的课程。",
+        defaults={"prefer": [], "avoid": []},
+    )
+
+
 RULE_CATALOG = [
     {
         "type": "no_conflict",
-        "label": "不与已排课程冲突",
+        "label": "上课时间不冲突",
         "kind": "hard",
         "builtin": True,
         "defaults": {},
         "params": [],
-        "hint": "同一时间格最多一门课；关掉后允许时间重叠",
+        "hint": "候选课之间按实际周次判断，单双周可共用同一节课",
     },
     {
         "type": "one_class_per_course",
@@ -41,179 +83,79 @@ RULE_CATALOG = [
         "builtin": True,
         "defaults": {},
         "params": [],
-        "hint": "关掉后每门课可以不选，方案数会明显变多",
+        "hint": "可选课程允许跳过，关闭后所有课程都可跳过",
     },
-    {
-        "type": "include_selected",
-        "label": "把当前课表当作占用",
-        "kind": "hard",
-        "builtin": True,
-        "defaults": {},
-        "params": [],
-        "hint": "关掉后相当于从零重排整张课表",
-    },
-    {
-        "type": "credit_cap",
-        "label": "学分上限",
-        "kind": "hard",
-        "builtin": True,
-        "defaults": {"max": None},
-        "params": [{"key": "max", "kind": "number", "label": "上限学分（空=不限制）"}],
-        "hint": "同一门课换班不改变学分，所以这条只做入口校验",
-    },
-    {
-        "type": "avoid_slots",
-        "label": "避开时段",
-        "kind": "hard",
-        "defaults": {"days": [], "periods": [1, 2], "weeks": "all"},
-        "params": [
-            {"key": "days", "kind": "weekdays", "label": "星期"},
-            {"key": "periods", "kind": "periods", "label": "节次"},
-            {"key": "weeks", "kind": "weeks", "label": "周次"},
+    *paired_rules(
+        "include_selected", "avoid_selected", "已有课程占用",
+        [{"key": "statuses", "kind": "statuses", "label": "课表状态"}],
+        "所选状态的课表课程会继续占用时间，候选中的课程仍参与重排。",
+        "优先减少与所选状态课表课程的时间冲突，候选中的课程仍参与重排。",
+        defaults={"statuses": ["selected"]},
+    ),
+    *paired_rules(
+        "avoid_slots", "prefer_free_slots", "时间安排",
+        [{"key": "cells", "kind": "timeGrid", "label": "时段"}],
+        "排除占用所选时间格的教学班。", "优先空出所选时间格，不单独区分早八或晚课。",
+        defaults={"cells": [], "weeks": "all"},
+    ),
+    *paired_rules(
+        "credit_cap", "credits", "学分要求",
+        [
+            {"key": "min", "kind": "number", "label": "最低学分", "placeholder": "不限"},
+            {"key": "max", "kind": "number", "label": "学分上限", "placeholder": "不限"},
+            {"key": "target", "kind": "number", "label": "目标学分", "placeholder": "不限"},
         ],
-        "hint": "命中这些时间格的教学班直接排除",
-    },
-    {
-        "type": "day_forbid",
-        "label": "整天不排课",
-        "kind": "hard",
-        "defaults": {"days": []},
-        "params": [{"key": "days", "kind": "weekdays", "label": "不排课的星期"}],
-        "hint": "命中的星期任何课都不排",
-    },
-    {
-        "type": "teacher_allow",
-        "label": "只选指定教师",
-        "kind": "hard",
-        "defaults": {"names": []},
-        "params": [{"key": "names", "kind": "textList", "label": "教师"}],
-        "hint": "任教老师不在名单里的教学班全部排除",
-    },
-    {
-        "type": "teacher_avoid",
-        "label": "排除指定教师",
-        "kind": "hard",
-        "defaults": {"names": []},
-        "params": [{"key": "names", "kind": "textList", "label": "教师"}],
-        "hint": "任教老师命中名单的教学班排除",
-    },
-    {
-        "type": "location_avoid",
-        "label": "排除上课地点",
-        "kind": "hard",
-        "defaults": {"keywords": []},
-        "params": [{"key": "keywords", "kind": "textList", "label": "地点关键词"}],
-        "hint": "上课地点包含关键词的教学班排除",
-    },
-    {
-        "type": "property_avoid",
-        "label": "排除课程性质",
-        "kind": "hard",
-        "defaults": {"values": []},
-        "params": [{"key": "values", "kind": "textList", "label": "课程性质"}],
-        "hint": "课程性质命中名单的教学班排除",
-    },
-    {
-        "type": "no_early",
-        "label": "避开早八",
-        "kind": "soft",
-        "defaults": {"periods": [1, 2]},
-        "params": [{"key": "periods", "kind": "periods", "label": "节次"}],
-        "tier": 1,
-        "weight": 1.0,
-    },
-    {
-        "type": "no_late",
-        "label": "避开晚课",
-        "kind": "soft",
-        "defaults": {"periods": [11, 12, 13]},
-        "params": [{"key": "periods", "kind": "periods", "label": "节次"}],
-        "tier": 1,
-        "weight": 0.7,
-    },
-    {
-        "type": "avoid_days",
-        "label": "少排某天",
-        "kind": "soft",
-        "defaults": {"days": []},
-        "params": [{"key": "days", "kind": "weekdays", "label": "尽量少排的星期"}],
-        "tier": 2,
-        "weight": 0.6,
-    },
+        "限制排入的候选课程总学分。填写目标后必须恰好达到。",
+        "优先接近目标或指定区间，全部留空时学分越多越好。",
+        defaults={"min": None, "max": None, "target": None},
+    ),
+    *text_rules("teacher_filter", "teacher_preference", "教师要求", "教师"),
+    *text_rules("location_filter", "location_preference", "上课地点", "地点关键词"),
+    *text_rules("property_filter", "property_preference", "课程性质", "课程性质"),
+    *paired_rules(
+        "capacity_min", "capacity", "教学班余量",
+        [{"key": "minimum", "kind": "number", "label": "最低余量", "placeholder": "按平均余量排序"}],
+        "每个教学班都需达到最低余量。", "优先满足最低余量，留空时平均余量越多越好。",
+        defaults={"minimum": None},
+    ),
     {
         "type": "free_days",
-        "label": "空出整天",
+        "label": "增加空闲天数",
         "kind": "soft",
         "defaults": {"days": []},
-        "params": [{"key": "days", "kind": "weekdays", "label": "想空出的星期"}],
-        "tier": 2,
-        "weight": 0.9,
-    },
-    {
-        "type": "credits",
-        "label": "学分优先",
-        "kind": "soft",
-        "defaults": {"target": None},
-        "params": [{"key": "target", "kind": "number", "label": "目标学分（空=越多越好）"}],
-        "tier": 2,
-        "weight": 0.6,
-    },
-    {
-        "type": "teacher_preference",
-        "label": "教师优先/回避",
-        "kind": "soft",
-        "defaults": {"prefer": [], "avoid": []},
-        "params": [
-            {"key": "prefer", "kind": "textList", "label": "优先教师"},
-            {"key": "avoid", "kind": "textList", "label": "回避教师"},
-        ],
-        "tier": 3,
-        "weight": 0.5,
+        "params": [{"key": "days", "kind": "weekdays", "label": "优先空出的星期"}],
+        "hint": "优先空出完整的一天，留空时统计整周",
     },
     {
         "type": "compact",
-        "label": "紧凑（少空档）",
+        "label": "减少课间空档",
         "kind": "soft",
         "defaults": {},
         "params": [],
-        "tier": 3,
-        "weight": 0.5,
-    },
-    {
-        "type": "capacity",
-        "label": "余量优先（好抢）",
-        "kind": "soft",
-        "defaults": {},
-        "params": [],
-        "tier": 3,
-        "weight": 0.6,
     },
     {
         "type": "keep_current",
         "label": "保留当前教学班",
         "kind": "soft",
-        "defaults": {},
-        "params": [],
-        "tier": 3,
-        "weight": 0.4,
+        "defaults": {"statuses": list(STATUS_TYPES)},
+        "params": [{"key": "statuses", "kind": "statuses", "label": "保留范围"}],
+        "hint": "候选课程中，优先沿用勾选范围内的原教学班。",
     },
     {
         "type": "fewer_courses",
-        "label": "门数更少",
+        "label": "减少课程门数",
         "kind": "soft",
         "defaults": {},
         "params": [],
-        "tier": 3,
-        "weight": 0.4,
     },
 ]
 
 RULE_TYPES = {rule["type"]: rule for rule in RULE_CATALOG}
-CORE_RULE_TYPES = {
-    "no_conflict",
-    "one_class_per_course",
-    "include_selected",
-    "credit_cap",
+CORE_RULE_TYPES = {"no_conflict", "one_class_per_course", "include_selected", "credit_cap"}
+TEXT_FIELDS = {
+    "teacher_filter": "teacherName", "teacher_preference": "teacherName",
+    "location_filter": "location", "location_preference": "location",
+    "property_filter": "property", "property_preference": "property",
 }
 
 
@@ -231,13 +173,6 @@ def rule_list(rules) -> list:
     return []
 
 
-def rules_rule_enabled(rules, rule_type: str) -> bool:
-    for rule in rule_list(rules):
-        if rule.get("type") == rule_type and rule.get("enabled", True):
-            return True
-    return False
-
-
 def make_rule(rule_type: str, rid: str | None = None, enabled: bool = True, params=None):
     spec = RULE_TYPES[rule_type]
     rule = {
@@ -248,9 +183,6 @@ def make_rule(rule_type: str, rid: str | None = None, enabled: bool = True, para
     }
     if params:
         rule["params"].update(params)
-    if spec["kind"] == "soft":
-        rule["tier"] = int(spec.get("tier", 2))
-        rule["weight"] = float(spec.get("weight", 0.5))
     return rule
 
 
@@ -260,8 +192,7 @@ DEFAULT_RULES = {
         make_rule("one_class_per_course"),
         make_rule("include_selected"),
         make_rule("credit_cap"),
-        make_rule("no_early"),
-        make_rule("no_late"),
+        make_rule("prefer_free_slots", params={"cells": time_cells(ALL_DAYS, [1, 2, 11, 12, 13])}),
         make_rule("free_days"),
         make_rule("credits"),
         make_rule("compact"),
@@ -277,7 +208,7 @@ def schedule_cell_mask(slots) -> int:
     for slot in slots or []:
         try:
             week, day, jieci = int(slot[0]), int(slot[1]), int(slot[2])
-        except Exception:
+        except (IndexError, TypeError, ValueError):
             continue
         if not (1 <= week <= MAX_WEEK and 1 <= day <= MAX_DAY and 1 <= jieci <= MAX_JIECI):
             continue
@@ -305,7 +236,7 @@ def _format_mask_cells(mask: int, limit: int = 4) -> str:
     text = "、".join(
         f"{WEEKDAY_LABELS[day]}第{jieci}节(第{week}周)" for week, day, jieci in cells
     )
-    total = bin(mask).count("1")
+    total = mask.bit_count()
     if total > len(cells):
         text += f" 等 {total} 个时间格"
     return text
@@ -327,7 +258,7 @@ def weeks_from_spec(spec) -> list[int]:
         if "-" in part:
             start, _, end = part.partition("-")
             try:
-                weeks.extend(range(int(start), int(end) + 1))
+                weeks.extend(range(max(1, int(start)), min(MAX_WEEK, int(end)) + 1))
             except ValueError:
                 continue
         else:
@@ -340,51 +271,116 @@ def weeks_from_spec(spec) -> list[int]:
     )
 
 
-def avoid_rule_mask(rule: dict) -> int:
-    """避开时段规则 -> 单元格位图。支持多星期、多节次、周次表达式。"""
-    days = []
-    for value in rule.get("days") or []:
-        try:
-            day = int(value)
-        except Exception:
+def migrate_rule(rule: dict) -> dict:
+    """旧版规则保留原参数语义和列表中的相对位置。"""
+    kind = rule.get("type")
+    params = rule.get("params") if isinstance(rule.get("params"), dict) else {}
+    if kind == "include_selected" and "statuses" not in params:
+        return {**rule, "params": {"statuses": list(STATUS_TYPES)}}
+    legacy_filters = {
+        "teacher_allow": ("teacher_filter", "prefer", "names"),
+        "teacher_avoid": ("teacher_filter", "avoid", "names"),
+        "property_avoid": ("property_filter", "avoid", "values"),
+        "location_avoid": ("location_filter", "avoid", "keywords"),
+    }
+    if kind in legacy_filters:
+        new_type, field, old = legacy_filters[kind]
+        return {**rule, "type": new_type, "params": {field: params.get(old, [])}}
+    if kind in ("no_early", "no_late"):
+        early = kind == "no_early"
+        periods = params.get("periods") or ([1, 2] if early else [11, 12, 13])
+        return {
+            **rule,
+            "type": "prefer_free_slots",
+            "params": {"cells": time_cells(ALL_DAYS, periods), "weeks": "all"},
+        }
+    if kind in ("day_forbid", "avoid_days"):
+        cells = time_cells(params.get("days") or [], ALL_PERIODS)
+        if kind == "day_forbid":
+            return {**rule, "type": "avoid_slots", "params": {"cells": cells}}
+        return {
+            **rule,
+            "type": "prefer_free_slots", "params": {"cells": cells},
+        }
+    if kind in ("avoid_slots", "prefer_free_slots") and "cells" not in params:
+        cells = time_cells(params.get("days") or [], params.get("periods", [1, 2]) or [])
+        return {**rule, "params": {"weeks": params.get("weeks"), "cells": cells}}
+    return rule
+
+
+def valid_time_cells(cells):
+    result = set()
+    for cell in cells or []:
+        if not isinstance(cell, (list, tuple)) or len(cell) != 2:
             continue
-        if 1 <= day <= MAX_DAY:
-            days.append(day)
-    periods = []
-    for value in rule.get("periods") or []:
         try:
-            jieci = int(value)
-        except Exception:
+            day, period = map(int, cell)
+        except (TypeError, ValueError):
             continue
-        if 1 <= jieci <= MAX_JIECI:
-            periods.append(jieci)
-    weeks = weeks_from_spec(rule.get("weeks"))
-    mask = 0
-    for week in weeks:
-        for day in days:
-            for jieci in periods:
-                mask |= 1 << (
-                    (week - 1) * CELLS_PER_WEEK + (day - 1) * MAX_JIECI + (jieci - 1)
-                )
-    return mask
+        if day in ALL_DAYS and period in ALL_PERIODS:
+            result.add((day, period))
+    return [list(cell) for cell in sorted(result)]
+
+
+def avoid_rule_mask(params: dict) -> int:
+    cells = valid_time_cells(params.get("cells"))
+    if "cells" not in params:
+        cells = valid_time_cells(time_cells(params.get("days") or [], params.get("periods") or []))
+    return schedule_cell_mask(
+        (week, day, period)
+        for week in weeks_from_spec(params.get("weeks"))
+        for day, period in cells
+    )
 
 
 def _to_float(value, default=0.0) -> float:
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return default
 
 
-def _class_label(class_no, jxb_id="") -> str:
-    """教学班显示名：正方有时不给班号，只能拿到 32 位 jxb_id，截短便于阅读。"""
-    text = str(class_no or "").strip()
-    if text and len(text) <= 12:
-        return text
-    if text:
-        return f"…{text[-6:]}"
-    fallback = str(jxb_id or "").strip()
-    return f"…{fallback[-6:]}" if fallback else "-"
+def _class_labels(course):
+    """课表班号和教学班 ID 可能不同，同课下每个已有班都单独匹配。"""
+    entries = course.get("currentClasses")
+    if entries is None:
+        entries = [{"classNo": course.get("currentClassNo"), "ids": course.get("currentJxbIds", []), "status": "selected"}]
+    labels = {}
+    for index, cls in enumerate(course.get("classes") or [], 1):
+        no = str(cls.get("classNo") or "")
+        ids = {value for value in (no, cls.get("jxbId"), cls.get("doJxbId")) if value}
+        current = next((entry for entry in entries if ids.intersection(entry["ids"])), None)
+        if current is None and no:
+            current = next((entry for entry in entries if entry["classNo"] == no), None)
+        display = (current or {}).get("classNo") or no
+        label = display if len(display) <= 12 and display else f"教学班 {index}"
+        labels[no] = (label, (current or {}).get("status"))
+    return labels
+
+
+def matches_filter(field, value, choices):
+    if field == "property":
+        return value in choices
+    return any(keyword in value for keyword in choices)
+
+
+def filter_hits(kind, params, picks):
+    preferred = avoided = 0
+    field = TEXT_FIELDS[kind]
+    for _, cls in picks:
+        value = cls[field]
+        if matches_filter(field, value, params["avoid"]):
+            avoided += 1
+        elif matches_filter(field, value, params["prefer"]):
+            preferred += 1
+    return preferred, avoided
+
+
+def credit_limits(params):
+    target = params.get("target")
+    if target is not None:
+        return target, target
+    return params.get("min"), params.get("max")
 
 
 class ScheduleSolver:
@@ -397,13 +393,18 @@ class ScheduleSolver:
         occupied_mask=0,
         max_solutions=20000,
         time_budget_ms=800,
+        existing=(),
     ):
         self.rules = rules or DEFAULT_RULES
         self.occupied_floor = int(occupied_mask or 0)
+        self.fixed_cells = [set() for _ in range(MAX_DAY + 1)]
+        for _, day, period in _mask_cells(self.occupied_floor, TOTAL_CELLS):
+            self.fixed_cells[day].add(period)
         self.max_solutions = max(1, int(max_solutions))
         self.deadline = time.perf_counter() + max(50, int(time_budget_ms)) / 1000.0
+        self.existing = existing
         self.enabled_rules = [
-            rule for rule in rule_list(self.rules) if rule.get("enabled", True)
+            migrate_rule(rule) for rule in rule_list(self.rules) if rule.get("enabled", True)
         ]
         self.rule_types = {}
         for rule in self.enabled_rules:
@@ -418,27 +419,17 @@ class ScheduleSolver:
             and rule.get("type") not in CORE_RULE_TYPES
         ]
         self.avoid_mask = 0
-        self.day_forbid_mask = 0
-        for rule in self.filter_rules:
-            if rule.get("type") == "avoid_slots":
-                self.avoid_mask |= avoid_rule_mask(rule.get("params") or {})
-            elif rule.get("type") == "day_forbid":
-                params = dict(rule.get("params") or {})
-                params["periods"] = list(range(1, MAX_JIECI + 1))
-                params["weeks"] = "all"
-                self.day_forbid_mask |= avoid_rule_mask(params)
-        self.disallowed_mask = self.avoid_mask | self.day_forbid_mask
-        self.soft_rules = [
-            rule
-            for rule in self.enabled_rules
-            if rule_kind(rule.get("type")) == "soft"
-        ]
+        for rule in self.rule_types.get("avoid_slots", []):
+            self.avoid_mask |= avoid_rule_mask(rule.get("params") or {})
+        self._set_preferences(self.rules)
+        self.credit_floor = 0
         self.credit_cap = None
         for rule in self.rule_types.get("credit_cap", []):
-            value = (rule.get("params") or {}).get("max")
-            if value in ("", None):
-                continue
-            self.credit_cap = _to_float(value)
+            lower, upper = credit_limits(rule.get("params") or {})
+            if lower is not None:
+                self.credit_floor = max(self.credit_floor, lower)
+            if upper is not None:
+                self.credit_cap = upper if self.credit_cap is None else min(self.credit_cap, upper)
         self.courses = []
         self.total_credits = 0.0
         self.nodes = 0
@@ -455,10 +446,7 @@ class ScheduleSolver:
             credits = _to_float(course.get("credits"))
             self.total_credits += credits
             pinned = {str(item) for item in (course.get("pinnedClassNos") or []) if item}
-            current_ids = {
-                str(item) for item in (course.get("currentJxbIds") or []) if item
-            }
-            current_class_no = str(course.get("currentClassNo") or "")
+            labels = _class_labels(course)
             classes = []
             excluded = []
             for cls in course.get("classes") or []:
@@ -469,9 +457,17 @@ class ScheduleSolver:
                 ]
                 mask = schedule_cell_mask(slots)
                 class_no = str(cls.get("classNo") or "")
+                label, status = labels[class_no]
+                capacity = cls.get("capacity")
+                selected = cls.get("selectedCount")
+                try:
+                    margin = int(capacity) - int(selected)
+                except (TypeError, ValueError):
+                    margin = None
                 info = {
                     "classNo": class_no,
                     "mask": mask,
+                    "margin": margin,
                     "teacherName": str(cls.get("teacherName") or ""),
                     "location": str(cls.get("location") or ""),
                     "property": str(cls.get("courseProperty") or ""),
@@ -482,22 +478,16 @@ class ScheduleSolver:
                 if not reason:
                     reason = self._hard_block_reason(info)
                 if reason:
-                    excluded.append({"classNo": class_no, "reason": reason})
+                    excluded.append({"classNo": class_no, "classLabel": label, "reason": reason})
                     continue
-                capacity = cls.get("capacity")
-                selected = cls.get("selectedCount")
-                try:
-                    margin = int(capacity) - int(selected)
-                except Exception:
-                    margin = None
                 classes.append(
                     {
                         "classNo": class_no,
                         "jxbId": str(cls.get("jxbId") or ""),
                         "doJxbId": str(cls.get("doJxbId") or ""),
-                        "current": class_no == current_class_no
-                        or str(cls.get("jxbId") or "") in current_ids
-                        or str(cls.get("doJxbId") or "") in current_ids,
+                        "classLabel": label,
+                        "current": bool(status),
+                        "currentStatus": status,
                         "teacherName": cls.get("teacherName") or "",
                         "location": cls.get("location") or "",
                         "property": cls.get("courseProperty") or "",
@@ -521,6 +511,7 @@ class ScheduleSolver:
                         ),
                     }
                 )
+            required = self.enforce_one_class and bool(course.get("required", True))
             prepared.append(
                 {
                     "key": str(course.get("key") or ""),
@@ -528,10 +519,8 @@ class ScheduleSolver:
                     "kchId": str(course.get("kchId") or ""),
                     "courseName": course.get("courseName") or "",
                     "credits": credits,
-                    "required": bool(course.get("required", True)),
-                    "optional": not bool(course.get("required", True)),
+                    "required": required,
                     "pinned": bool(pinned),
-                    "currentClassNo": str(course.get("currentClassNo") or ""),
                     "classes": classes,
                     "excluded": excluded,
                 }
@@ -541,27 +530,21 @@ class ScheduleSolver:
         self.courses = sorted(
             prepared, key=lambda item: (len(item["classes"]), -item["credits"], item["key"])
         )
-        if not self.enforce_one_class:
-            # 「每门课恰好一个班」被关掉：所有课都可以不选
-            for item in self.courses:
-                item["optional"] = True
-        self.current_available = sum(
-            1
-            for item in self.courses
-            if item["currentClassNo"]
-            and any(cls["current"] for cls in item["classes"])
-        )
+        self.infeasible_reason = ""
+        if self.credit_floor > self.total_credits + 1e-9:
+            self.infeasible_reason = f"全部候选仅 {self.total_credits:g} 学分，低于最低要求 {self.credit_floor:g} 学分"
         if self.credit_cap is not None:
+            if self.credit_floor > self.credit_cap:
+                self.infeasible_reason = "多条学分要求的范围没有交集"
+                return
             required_credits = sum(
                 item["credits"] for item in self.courses if item["required"]
             )
             if required_credits > self.credit_cap + 1e-9:
                 self.infeasible_reason = (
-                    f"必修课程合计 {required_credits:.1f} 学分，已超过学分上限 "
-                    f"{self.credit_cap:.1f}，请提高上限或把部分课程标记为可放弃"
+                    f"必选课程合计 {required_credits:g} 学分，已超过上限 "
+                    f"{self.credit_cap:g}，请提高上限或将部分课程设为可选"
                 )
-            else:
-                self.infeasible_reason = ""
 
     # ---------- 求解 ----------
 
@@ -573,33 +556,30 @@ class ScheduleSolver:
             if rule_type == "avoid_slots":
                 if self.avoid_mask and info["mask"] & self.avoid_mask:
                     return "命中避开时段规则"
-            elif rule_type == "day_forbid":
-                if self.day_forbid_mask and info["mask"] & self.day_forbid_mask:
-                    return "命中整天不排课规则"
-            elif rule_type == "teacher_allow":
-                names = {str(item) for item in params.get("names") or [] if str(item).strip()}
-                if names and not any(name in info["teacherName"] for name in names):
-                    return "不在允许的教师名单内"
-            elif rule_type == "teacher_avoid":
-                names = {str(item) for item in params.get("names") or [] if str(item).strip()}
-                if any(name and name in info["teacherName"] for name in names):
-                    return "在排除的教师名单内"
-            elif rule_type == "location_avoid":
-                keywords = [str(item) for item in params.get("keywords") or [] if str(item).strip()]
-                if any(keyword in info["location"] for keyword in keywords):
-                    return "命中排除的上课地点"
-            elif rule_type == "property_avoid":
-                values = {str(item) for item in params.get("values") or [] if str(item).strip()}
-                if info["property"] and info["property"] in values:
-                    return "命中排除的课程性质"
+            elif rule_type in TEXT_FIELDS:
+                field = TEXT_FIELDS[rule_type]
+                value = info[field]
+                label = RULE_TYPES[rule_type]["label"]
+                if matches_filter(field, value, params.get("avoid", [])):
+                    return f"{label}命中排除名单"
+                if params.get("prefer") and not matches_filter(field, value, params["prefer"]):
+                    return f"{label}未命中指定名单"
+            elif rule_type == "capacity_min":
+                minimum = params.get("minimum")
+                if minimum is not None and (info["margin"] is None or info["margin"] < minimum):
+                    return f"教学班余量未达到 {minimum:g} 人"
         return ""
 
-    def solve(self):
+    def solve(self, family_limit=30):
         if getattr(self, "infeasible_reason", ""):
-            return self._result()
+            return self._result(family_limit)
         picks = []
         self._dfs(0, self.occupied_floor, 0.0, picks)
-        return self._result()
+        return self._result(family_limit)
+
+    def _conflicts(self, occupied, cls):
+        mask = occupied if self.check_conflicts else self.occupied_floor
+        return bool(mask & cls["mask"])
 
     def _dfs(self, index, occupied, credits, picks):
         if len(self.solutions) >= self.max_solutions:
@@ -609,12 +589,13 @@ class ScheduleSolver:
             self.truncated = True
             return
         if index >= len(self.courses):
-            self.solutions.append(self._record(picks))
+            if credits >= self.credit_floor - 1e-9:
+                self.solutions.append(self._record(picks))
             return
         course = self.courses[index]
         for cls in course["classes"]:
             self.nodes += 1
-            if self.check_conflicts and occupied & cls["mask"]:
+            if self._conflicts(occupied, cls):
                 continue
             next_credits = credits + course["credits"]
             if self.credit_cap is not None and next_credits > self.credit_cap + 1e-9:
@@ -627,7 +608,7 @@ class ScheduleSolver:
             picks.pop()
             if self.truncated:
                 return
-        if not course["optional"]:
+        if course["required"]:
             return
         self._dfs(index + 1, occupied, credits, picks)
 
@@ -638,23 +619,19 @@ class ScheduleSolver:
             course = self.courses[index]
             if course["required"]:
                 remaining_required += course["credits"]
-            if not self.check_conflicts:
-                continue
             has_room = False
             for cls in course["classes"]:
-                if not occupied & cls["mask"]:
+                if not self._conflicts(occupied, cls):
                     has_room = True
                     break
             if not has_room and course["required"]:
                 return False
-        if self.credit_cap is not None and credits + remaining_required > self.credit_cap + 1e-9:
-            return False
-        return True
+        return self.credit_cap is None or credits + remaining_required <= self.credit_cap + 1e-9
 
     # ---------- 指标与打分 ----------
 
     def _record(self, picks):
-        day_cells = [set() for _ in range(MAX_DAY + 1)]
+        day_cells = [cells.copy() for cells in self.fixed_cells]
         early = late = 0
         credits = 0.0
         margins = []
@@ -677,7 +654,7 @@ class ScheduleSolver:
             max(day_cells[day]) - min(day_cells[day]) + 1 - len(day_cells[day])
             for day in used_days
         )
-        day_counts = [0] * (MAX_DAY + 1)
+        day_counts = [int(bool(cells)) for cells in self.fixed_cells]
         properties = []
         locations = []
         for _, cls in picks:
@@ -703,7 +680,7 @@ class ScheduleSolver:
         return {
             "picks": list(picks),
             "metrics": metrics,
-            "score": self._score(metrics),
+            "score": self._score(metrics, picks),
             # 方案族只看「课表形状」（每门课的时段），老师/教室/班级号作为族内变体。
             "signature": tuple(
                 (course["key"], tuple(sorted(tuple(slot) for slot in cls["slots"])))
@@ -711,74 +688,116 @@ class ScheduleSolver:
             ),
         }
 
-    def _score(self, metrics):
-        tiers = {}
-        for rule in self.soft_rules:
-            value = self._rule_value(rule, metrics)
-            if value is None:
+    def _set_preferences(self, rules):
+        self.soft_rules = []
+        for raw in rule_list(rules):
+            rule = migrate_rule(raw)
+            kind = rule.get("type")
+            if not rule.get("enabled", True) or rule_kind(kind) != "soft":
                 continue
-            weight = max(0.0, _to_float(rule.get("weight"), 1.0))
-            if weight <= 0:
-                continue
-            try:
-                tier = int(rule.get("tier") or 1)
-            except Exception:
-                tier = 1
-            bucket = tiers.setdefault(tier, [0.0, 0.0])
-            bucket[0] += value * weight
-            bucket[1] += weight
-        return tuple(
-            round(tiers[tier][0] / tiers[tier][1], 6) for tier in sorted(tiers)
-        )
+            params = {**RULE_TYPES[kind]["defaults"], **(rule.get("params") or {})}
+            preference = {**rule, "params": params}
+            if kind == "prefer_free_slots":
+                preference["mask"] = avoid_rule_mask(params)
+            elif kind == "avoid_selected":
+                preference["occupied"] = [
+                    entry for entry in self.existing if entry["status"] in params["statuses"]
+                ]
+            self.soft_rules.append(preference)
 
-    def _rule_value(self, rule, metrics):
-        rule_id = rule.get("type") or rule.get("id")
-        params = rule.get("params") or {}
-        count = max(1, metrics["courseCount"])
-        if rule_id == "no_early":
-            periods = {int(item) for item in params.get("periods") or [1, 2]}
-            return 1.0 - metrics["earlyCount"] / count
-        if rule_id == "no_late":
-            return 1.0 - metrics["lateCount"] / count
-        if rule_id == "free_days":
-            days = params.get("days") or []
-            if not days:
-                return metrics["freeDays"] / MAX_DAY
-            return metrics["freeDays"] / max(1, len(days))
-        if rule_id == "avoid_days":
-            days = [int(day) for day in params.get("days") or [] if 1 <= int(day) <= MAX_DAY]
-            if not days:
-                return None
-            counts = metrics["dayCounts"]
-            load = sum(counts[day - 1] for day in days) / (count * len(days))
-            return max(0.0, 1.0 - load)
-        if rule_id == "fewer_courses":
-            total = max(1, len(getattr(self, "courses", [])))
-            return 1.0 - metrics["courseCount"] / total
-        if rule_id == "credits":
-            if self.total_credits <= 0:
-                return 0.0
-            target = params.get("target")
-            if target not in (None, ""):
-                return max(0.0, 1.0 - abs(metrics["credits"] - _to_float(target)) / max(1.0, self.total_credits))
-            return metrics["credits"] / self.total_credits
-        if rule_id == "compact":
-            return 1.0 / (1.0 + metrics["gaps"] / 4.0)
-        if rule_id == "capacity":
-            return metrics["marginNorm"]
-        if rule_id == "keep_current":
-            if not getattr(self, "current_available", 0):
-                return None
-            return metrics["currentHits"] / self.current_available
-        if rule_id == "teacher_preference":
-            prefer = {str(item) for item in params.get("prefer") or []}
-            avoid = {str(item) for item in params.get("avoid") or []}
-            if not prefer and not avoid:
-                return None
-            hits = sum(1 for name in metrics["teachers"] if name in prefer)
-            misses = sum(1 for name in metrics["teachers"] if name in avoid)
-            return max(0.0, min(1.0, 0.5 + (hits - misses) / (2 * count)))
-        return None
+    def rerank(self, rules):
+        # 只重算每个可行组合的偏好，保留旧方案编号与执行所指向的原始组合。
+        ranked = copy.copy(self)
+        ranked.rules = rules
+        ranked._set_preferences(rules)
+        ranked.solutions = [
+            {**solution, "score": ranked._score(solution["metrics"], solution["picks"])}
+            for solution in self.solutions
+        ]
+        return ranked
+
+    def _score(self, metrics, picks):
+        # 每条规则恰好一项，越大越好。后面的偏好只能用于打破平局。
+        return tuple(self._rule_value(rule, metrics, picks) for rule in self.soft_rules)
+
+    def _rule_value(self, rule, metrics, picks):
+        kind = rule["type"]
+        params = rule["params"]
+        if kind == "prefer_free_slots":
+            return -sum(1 for _, cls in picks if cls["mask"] & rule["mask"])
+        if kind == "avoid_selected":
+            return -len({
+                entry["key"] for entry in rule["occupied"]
+                if any(cls["mask"] & entry["mask"] for _, cls in picks)
+            })
+        if kind == "free_days":
+            days = params["days"] or ALL_DAYS
+            return sum(1 for day in days if metrics["dayCounts"][day - 1] == 0)
+        if kind == "fewer_courses":
+            return -metrics["courseCount"]
+        if kind == "credits":
+            credits = metrics["credits"]
+            lower, upper = credit_limits(params)
+            if lower is None and upper is None:
+                return credits
+            if lower is not None and credits < lower:
+                return round(credits - lower, 2)
+            if upper is not None and credits > upper:
+                return round(upper - credits, 2)
+            return 0
+        if kind == "compact":
+            return -metrics["gaps"]
+        if kind == "capacity":
+            margins = [cls["margin"] for _, cls in picks]
+            if params["minimum"] is not None:
+                return -sum(1 for value in margins if value is None or value < params["minimum"])
+            known = [max(0, value) for value in margins if value is not None]
+            return round(sum(known) / len(known), 2) if known else 0
+        if kind == "keep_current":
+            return sum(1 for _, cls in picks if cls["currentStatus"] in params["statuses"])
+        if kind in TEXT_FIELDS:
+            preferred, avoided = filter_hits(kind, params, picks)
+            return preferred - avoided
+        raise ValueError(f"未支持的偏好规则 {kind}")
+
+    def preference_results(self, solution):
+        rows = []
+        for rule, score in zip(self.soft_rules, solution["score"]):
+            kind = rule["type"]
+            params = rule["params"]
+            if kind == "free_days":
+                text = f"空闲 {score} 天"
+            elif kind == "compact":
+                text = f"空档 {-score} 节"
+            elif kind == "keep_current":
+                text = f"保留 {score} 门"
+            elif kind == "credits":
+                text = f"{solution['metrics']['credits']:g} 学分"
+                if any(v is not None for v in credit_limits(params)) and score:
+                    text += f" · 差 {-score:g}"
+            elif kind == "capacity":
+                if params["minimum"] is not None:
+                    text = f"未达标 {-score} 门"
+                elif any(cls["margin"] is not None for _, cls in solution["picks"]):
+                    text = f"平均 {score:g} 人"
+                else:
+                    text = "暂无余量数据"
+            elif kind in TEXT_FIELDS:
+                preferred, avoided = filter_hits(kind, params, solution["picks"])
+                values = []
+                if params["prefer"]:
+                    values.append(f"优先 {preferred} 门")
+                if params["avoid"]:
+                    values.append(f"回避 {avoided} 门")
+                text = " · ".join(values) or "未指定"
+            elif kind == "prefer_free_slots":
+                text = f"占用 {-score} 门"
+            elif kind == "avoid_selected":
+                text = f"冲突 {-score} 门"
+            else:
+                text = f"{-score} 门"
+            rows.append({"id": rule["id"], "score": score, "text": text})
+        return rows
 
     # ---------- 结果 ----------
 
@@ -822,36 +841,8 @@ class ScheduleSolver:
         items = sorted(buckets.values(), key=lambda entry: self._rank_key(entry["solution"]))
         return items[:limit], len(buckets)
 
-    def diversify(self, families, limit, min_diff_ratio=0.25):
-        """让前几个方案真正「不同」：与已选方案至少差若干门课的时段。"""
-        if not families:
-            return []
-        course_count = max(1, len(families[0]["solution"]["picks"]))
-        threshold = max(1, int(round(course_count * min_diff_ratio)))
-        selected = []
-        accepted = []
-
-        def distance(sig_a, sig_b):
-            other = dict(sig_b)
-            return sum(1 for key, slots in sig_a if other.get(key) != slots)
-
-        for entry in families:
-            signature = entry["solution"]["signature"]
-            if all(distance(signature, other) >= threshold for other in accepted):
-                selected.append(entry)
-                accepted.append(signature)
-                if len(selected) >= limit:
-                    return selected
-        if len(selected) < limit:
-            for entry in families:
-                if all(entry is not item for item in selected):
-                    selected.append(entry)
-                    if len(selected) >= limit:
-                        break
-        return selected
-
-    def _result(self):
-        families, total_families = self.families()
+    def _result(self, family_limit):
+        families, total_families = self.families(limit=family_limit)
         return {
             "families": families,
             "totalFamilies": total_families,
@@ -906,8 +897,7 @@ class ScheduleSolver:
 
     def explain(self, solution):
         """为方案中的每门课说明：为什么是这个班，其他班被哪条规则排除。"""
-        items, _ = self.plan_items(solution)
-        chosen_map = {item["courseKey"]: item["chosen"] for item in items}
+        chosen_map = {course["key"]: cls for course, cls in solution["picks"]}
         all_mask = self.occupied_floor
         for cls in chosen_map.values():
             all_mask |= cls["mask"]
@@ -928,13 +918,12 @@ class ScheduleSolver:
                         }
                     )
                     continue
-                if cls["mask"] & other_mask:
+                if self.check_conflicts and cls["mask"] & other_mask:
                     clash = next(
                         (
-                            item["courseName"]
-                            for item in items
-                            if item["courseKey"] != course["key"]
-                            and item["chosen"]["mask"] & cls["mask"]
+                            other["courseName"]
+                            for other, picked in solution["picks"]
+                            if other["key"] != course["key"] and picked["mask"] & cls["mask"]
                         ),
                         "",
                     )
@@ -946,8 +935,9 @@ class ScheduleSolver:
                     )
                     continue
                 rows.append({"classNo": cls["classNo"], "reason": "未被选中（其他班级更优）"})
-            for row in course["excluded"]:
-                rows.append(row)
+            for row, cls in zip(rows, course["classes"]):
+                row["classLabel"] = cls["classLabel"]
+            rows.extend(course["excluded"])
             reasons[course["key"]] = rows
         return reasons
 
@@ -967,8 +957,31 @@ class ScheduleMixin:
             self.schedule_next_plan_id = 1
             self.schedule_latest_plan_id = None
 
+    def _sync_current_classes(self, timetable):
+        # 课程树和课表导入的候选都以最新课表为准，退选后也要清除原班标记。
+        by_course = {}
+        for entry in timetable.get("entries") or []:
+            by_course.setdefault(str(entry.get("kchId")), []).append(entry)
+        for candidate in self.schedule_candidates.values():
+            entries = by_course.get(candidate["kchId"], [])
+            candidate["currentClasses"] = [
+                {
+                    "classNo": str(entry.get("classNo") or ""),
+                    "ids": [str(entry[key]) for key in ("jxbId", "doJxbId") if entry.get(key)],
+                    "status": timetable_status(entry),
+                }
+                for entry in entries
+            ]
+            candidate["currentClassNo"] = next(
+                (str(entry["classNo"]) for entry in entries if entry.get("classNo")), ""
+            )
+            candidate["currentJxbIds"] = [
+                str(entry[key]) for entry in entries for key in ("jxbId", "doJxbId") if entry.get(key)
+            ]
+
     def _public_candidate(self, candidate: dict):
         classes = candidate.get("classes") or []
+        labels = _class_labels(candidate)
         loaded_at = candidate.get("classesLoadedAt")
         return {
             "key": candidate["key"],
@@ -988,6 +1001,10 @@ class ScheduleMixin:
             "classes": [
                 {
                     "classNo": cls.get("classNo"),
+                    "classLabel": labels[str(cls.get("classNo") or "")][0],
+                    "currentStatus": labels[str(cls.get("classNo") or "")][1],
+                    "jxbId": cls.get("jxbId"),
+                    "doJxbId": cls.get("doJxbId"),
                     "teacherName": cls.get("teacherName") or "",
                     "sksj": cls.get("sksj") or "",
                     "location": cls.get("location") or "",
@@ -1004,6 +1021,7 @@ class ScheduleMixin:
             self._require_auth()
             self._ensure_schedule_state()
             timetable = self.fetch_timetable(refresh=False)
+            self._sync_current_classes(timetable)
             candidates = [
                 self._public_candidate(candidate)
                 for candidate in self.schedule_candidates.values()
@@ -1027,6 +1045,7 @@ class ScheduleMixin:
                         for day, label in sorted(WEEKDAY_LABELS.items())
                     ],
                     "periods": MAX_JIECI,
+                    "maxWeek": MAX_WEEK,
                     "weeks": [
                         {"value": "all", "label": "全部周"},
                         {"value": "odd", "label": "单周"},
@@ -1059,7 +1078,7 @@ class ScheduleMixin:
     # ---------- 候选池 ----------
 
     def _resolve_category_for_course(self, kch_id: str):
-        for category_id, course_id in (self.class_cache or {}).keys():
+        for category_id, course_id in (self.class_cache or {}):
             if str(course_id) == str(kch_id):
                 return category_id
         for category_id, bucket in (self.course_info_cache or {}).items():
@@ -1107,9 +1126,9 @@ class ScheduleMixin:
         self._schedule_category_index_cache = {"index": index, "builtAt": time.time()}
         return index
 
-    def _schedule_items_from_timetable(self):
+    def _schedule_items_from_timetable(self, statuses):
         timetable = self.fetch_timetable(refresh=False)
-        entries = list(timetable.get("entries") or [])
+        entries = [entry for entry in timetable.get("entries") or [] if timetable_status(entry) in statuses]
         index = None
         items = []
         unresolved = []
@@ -1142,12 +1161,6 @@ class ScheduleMixin:
                 {
                     "categoryId": int(category_id),
                     "kchId": kch_id,
-                    "currentClassNo": entry.get("classNo"),
-                    "currentJxbIds": [
-                        str(value)
-                        for value in (entry.get("jxbId"), entry.get("doJxbId"))
-                        if value
-                    ],
                     "courseName": course_name,
                     "credits": credits,
                     "source": "timetable",
@@ -1156,22 +1169,29 @@ class ScheduleMixin:
         return items, unresolved
 
     def _schedule_items_from_selection(self, selection: dict):
-        items = []
-        includes = (selection or {}).get("includes") or []
-        for entry in includes:
+        courses = {}
+        for entry in selection.get("includes") or []:
             category_id = entry.get("categoryId")
             kch_id = entry.get("kchId")
             if category_id in (None, "") or not kch_id:
                 continue
-            items.append(
-                {
-                    "categoryId": int(category_id),
-                    "kchId": str(kch_id),
-                    "classNo": entry.get("classNo") if entry.get("type") == "class" else None,
+            category_id = int(category_id)
+            kch_id = str(kch_id)
+            key = (category_id, kch_id)
+            if key not in courses:
+                cached = self.course_info_cache.get(category_id, {}).get(kch_id)
+                course = self._course_result_item(category_id, kch_id, cached) if cached else {}
+                courses[key] = {
+                    "categoryId": category_id,
+                    "kchId": kch_id,
+                    "courseName": course.get("courseName"),
+                    "credits": course.get("creditValue"),
+                    "pinnedClassNos": [],
                     "source": "tree",
                 }
-            )
-        return items
+            if entry.get("type") == "class" and entry.get("classNo"):
+                courses[key]["pinnedClassNos"].append(str(entry["classNo"]))
+        return list(courses.values())
 
     def add_schedule_candidates(self, payload: dict):
         with self.lock:
@@ -1180,19 +1200,21 @@ class ScheduleMixin:
             items = list(payload.get("items") or [])
             unresolved = []
             if payload.get("fromTimetable"):
-                timetable_items, unresolved = self._schedule_items_from_timetable()
+                statuses = selected_statuses(payload.get("statuses"))
+                timetable_items, unresolved = self._schedule_items_from_timetable(statuses)
                 items.extend(timetable_items)
             if payload.get("selection"):
                 items.extend(self._schedule_items_from_selection(payload["selection"]))
-            if not items:
+            if not items and not unresolved:
                 raise ValueError("没有可加入的课程")
             added = 0
             updated = 0
             skipped = []
+            pending = {}
             for item in items:
                 try:
                     category_id = int(item.get("categoryId"))
-                except Exception:
+                except (TypeError, ValueError):
                     skipped.append({"item": item, "reason": "缺少大类"})
                     continue
                 kch_id = str(item.get("kchId") or "").strip()
@@ -1200,12 +1222,11 @@ class ScheduleMixin:
                     skipped.append({"item": item, "reason": "缺少课程号"})
                     continue
                 key = f"{category_id}:{kch_id}"
-                candidate = self.schedule_candidates.get(key)
+                candidate = pending.get(key)
+                if candidate is None and key in self.schedule_candidates:
+                    candidate = dict(self.schedule_candidates[key])
+                    candidate["pinnedClassNos"] = list(candidate["pinnedClassNos"])
                 if candidate is None:
-                    if len(self.schedule_candidates) >= self.SCHEDULE_MAX_CANDIDATES:
-                        raise ValueError(
-                            f"排课候选最多 {self.SCHEDULE_MAX_CANDIDATES} 门，请先移除部分课程"
-                        )
                     candidate = {
                         "key": key,
                         "categoryId": category_id,
@@ -1216,11 +1237,8 @@ class ScheduleMixin:
                         "pinnedClassNos": [],
                         "classes": [],
                         "classesLoadedAt": None,
-                        "currentClassNo": "",
-                        "currentJxbIds": [],
                         "source": item.get("source") or "manual",
                     }
-                    self.schedule_candidates[key] = candidate
                     added += 1
                 else:
                     updated += 1
@@ -1228,15 +1246,15 @@ class ScheduleMixin:
                         candidate["courseName"] = item["courseName"]
                     if not candidate.get("credits") and item.get("credits"):
                         candidate["credits"] = _to_float(item.get("credits"))
+                if "pinnedClassNos" in item:
+                    candidate["pinnedClassNos"] = list(dict.fromkeys(item["pinnedClassNos"]))
                 class_no = item.get("classNo")
                 if class_no not in (None, "") and str(class_no) not in candidate["pinnedClassNos"]:
                     candidate["pinnedClassNos"].append(str(class_no))
-                current_class_no = item.get("currentClassNo")
-                if current_class_no not in (None, ""):
-                    candidate["currentClassNo"] = str(current_class_no)
-                for value in item.get("currentJxbIds") or []:
-                    if value and str(value) not in candidate["currentJxbIds"]:
-                        candidate["currentJxbIds"].append(str(value))
+                pending[key] = candidate
+            if len(self.schedule_candidates) + added > self.SCHEDULE_MAX_CANDIDATES:
+                raise ValueError(f"排课候选最多 {self.SCHEDULE_MAX_CANDIDATES} 门，请先移除部分课程")
+            self.schedule_candidates.update(pending)
             self._log_info(
                 f"排课候选: 新增 {added} 门，已有 {updated} 门，当前 {len(self.schedule_candidates)} 门"
             )
@@ -1308,7 +1326,9 @@ class ScheduleMixin:
                     data = self.fetch_classes(
                         candidate["categoryId"], candidate["kchId"], refresh=refresh
                     )
-                except Exception as exc:
+                except SessionExpiredError:
+                    raise
+                except (RuntimeError, OSError, ValueError, LookupError) as exc:
                     failed.append({"key": candidate["key"], "error": str(exc)})
                     continue
                 candidate["classes"] = data.get("classes") or []
@@ -1340,6 +1360,7 @@ class ScheduleMixin:
             make_rule(
                 "include_selected",
                 enabled=bool(payload.get("includeSelected", True)),
+                params={"statuses": list(STATUS_TYPES)},
             )
         )
         if "creditCap" in payload:
@@ -1386,38 +1407,47 @@ class ScheduleMixin:
             for item in value or []:
                 try:
                     day = int(item)
-                except Exception:
+                except (TypeError, ValueError):
                     continue
                 if 1 <= day <= MAX_DAY and day not in out:
                     out.append(day)
             return sorted(out)
 
-        def period_list(value):
-            out = []
-            for item in value or []:
-                try:
-                    period = int(item)
-                except Exception:
-                    continue
-                if 1 <= period <= MAX_JIECI and period not in out:
-                    out.append(period)
-            return sorted(out)
-
         def normalize_params(rule_type, params_in):
-            spec = RULE_TYPES.get(rule_type) or {}
-            params = copy.deepcopy(spec.get("defaults") or {})
-            params.update(params_in if isinstance(params_in, dict) else {})
-            for key, value in list(params.items()):
+            params = copy.deepcopy(RULE_TYPES[rule_type]["defaults"])
+            raw = params_in if isinstance(params_in, dict) else {}
+            for key, default in params.items():
+                value = raw.get(key, default)
                 if key == "days":
                     params[key] = day_list(value)
-                elif key == "periods":
-                    params[key] = period_list(value)
+                elif key == "cells":
+                    params[key] = valid_time_cells(value)
                 elif key == "weeks":
                     params[key] = str(value or "all")
-                elif key in ("names", "keywords", "values", "prefer", "avoid"):
+                elif key == "statuses":
+                    params[key] = selected_statuses(value)
+                    if not params[key]:
+                        raise ValueError("请至少选择一种课程状态")
+                elif key in ("prefer", "avoid"):
                     params[key] = text_list(value)
-                elif key in ("target", "max"):
-                    params[key] = None if value in (None, "") else round(_to_float(value), 2)
+                elif key in ("target", "min", "max", "minimum"):
+                    if value in (None, ""):
+                        params[key] = None
+                        continue
+                    number = float(value)
+                    if not 0 <= number < float("inf"):
+                        raise ValueError("请输入有效的非负数")
+                    if key == "minimum" and not number.is_integer():
+                        raise ValueError("最低余量应为整数")
+                    params[key] = round(number, 2)
+            if rule_type == "capacity_min" and params["minimum"] is None:
+                raise ValueError("请填写最低余量")
+            if rule_type in ("credits", "credit_cap"):
+                lower, upper, target = params["min"], params["max"], params["target"]
+                if lower is not None and upper is not None and lower > upper:
+                    raise ValueError("最低学分不能超过学分上限")
+                if target is not None and ((lower is not None and target < lower) or (upper is not None and target > upper)):
+                    raise ValueError("目标学分应在指定范围内")
             return params
 
         normalized = []
@@ -1426,7 +1456,8 @@ class ScheduleMixin:
         for index, raw in enumerate(incoming):
             if not isinstance(raw, dict):
                 continue
-            rule_type = str(raw.get("type") or "").strip()
+            raw = migrate_rule(raw)
+            rule_type = raw.get("type")
             spec = RULE_TYPES.get(rule_type)
             if spec is None:
                 continue
@@ -1434,72 +1465,84 @@ class ScheduleMixin:
                 if rule_type in seen_builtin:
                     continue
                 seen_builtin.add(rule_type)
-            default_id = f"{'rule' if spec.get('builtin') else spec['kind']}-{rule_type}"
-            rule_id = str(raw.get("id") or (default_id if spec.get("builtin") else f"{default_id}-{index}"))
+            default_id = f"rule-{rule_type}" if spec.get("builtin") else f"{spec['kind']}-{rule_type}-{index}"
+            rule_id = str(raw.get("id") or default_id)
             while rule_id in used_ids:
-                rule_id = f"{rule_id}-x"
+                rule_id += "-x"
             used_ids.add(rule_id)
-            rule = {
+            normalized.append({
                 "id": rule_id,
                 "type": rule_type,
                 "enabled": bool(raw.get("enabled", True)),
                 "params": normalize_params(rule_type, raw.get("params")),
-            }
-            if spec["kind"] == "soft":
-                try:
-                    tier = int(raw.get("tier", spec.get("tier", 2)))
-                except Exception:
-                    tier = int(spec.get("tier", 2))
-                rule["tier"] = max(1, tier)
-                rule["weight"] = max(
-                    0.0, _to_float(raw.get("weight"), spec.get("weight", 0.5))
-                )
-            normalized.append(rule)
-
-        missing_builtin = [
-            spec["type"]
-            for spec in RULE_CATALOG
-            if spec.get("builtin") and spec["type"] not in seen_builtin
-        ]
-        for rule_type in reversed(missing_builtin):
-            normalized.insert(0, make_rule(rule_type))
-
-        builtin_order = {
-            spec["type"]: i for i, spec in enumerate(RULE_CATALOG) if spec.get("builtin")
-        }
-        hard = [rule for rule in normalized if rule_kind(rule["type"]) == "hard"]
-        soft = [rule for rule in normalized if rule_kind(rule["type"]) == "soft"]
-        hard.sort(
-            key=lambda rule: (0, builtin_order[rule["type"]])
-            if rule["type"] in builtin_order
-            else (1, 0)
-        )
-        catalog_order = {spec["type"]: i for i, spec in enumerate(RULE_CATALOG)}
-        soft.sort(
-            key=lambda rule: (
-                rule.get("tier", 2),
-                catalog_order.get(rule["type"], 999),
-                rule["id"],
-            )
-        )
-        return {"rules": hard + soft}
+            })
+        for spec in reversed(RULE_CATALOG):
+            if spec.get("builtin") and spec["type"] not in seen_builtin:
+                normalized.insert(0, make_rule(spec["type"]))
+        # 稳定分组，软规则在数组中的位置就是比较顺序。
+        normalized.sort(key=lambda rule: rule_kind(rule["type"]) == "soft")
+        return {"rules": normalized}
 
     def update_schedule_rules(self, payload: dict):
         with self.lock:
             self._require_auth()
             self._ensure_schedule_state()
-            self.schedule_rules = self._normalize_schedule_rules(payload.get("rules") or payload)
-            return {"ok": True, "rules": copy.deepcopy(self.schedule_rules)}
+            doc = payload.get("rules")
+            rules = self._normalize_schedule_rules(doc if isinstance(doc, dict) else payload)
+            response = {"ok": True, "rules": rules}
+            plan_id = payload.get("planId")
+            previous = self.schedule_plans.get(plan_id)
+            if previous and plan_id == self.schedule_latest_plan_id:
+                timetable = self.fetch_timetable(refresh=False)
+                if previous["inputs"] == self._search_inputs(rules, timetable):
+                    started = time.perf_counter()
+                    solver = previous["solver"].rerank(rules)
+                    result = solver._result(family_limit=None)
+                    response["ranking"] = self._store_schedule_plan(
+                        solver, result, previous["inputs"], previous["loadedAt"],
+                        previous["analysis"], started, self.SCHEDULE_MAX_PLANS,
+                    )
+            self.schedule_rules = rules
+            if "ranking" not in response:
+                self.schedule_latest_plan_id = None
+            return response
 
-    # ---------- 求解 ----------
+    def _search_inputs(self, rules, timetable):
+        hard = {rule["id"]: rule for rule in rule_list(rules) if rule_kind(rule["type"]) == "hard"}
+        candidates = [
+            (course["key"], course["required"], course["credits"], tuple(course["pinnedClassNos"]), course["classesLoadedAt"])
+            for course in self.schedule_candidates.values()
+        ]
+        entries = [
+            (entry.get("kchId"), entry.get("classNo"), entry.get("jxbId"), entry.get("doJxbId"),
+             timetable_status(entry), schedule_cell_mask(entry.get("slots") or []))
+            for entry in timetable.get("entries") or []
+        ]
+        return hard, candidates, entries
 
-    def _schedule_occupied(self, timetable: dict) -> int:
+    def _existing_courses(self, timetable):
         candidate_ids = {str(item["kchId"]) for item in self.schedule_candidates.values()}
+        return [
+            {
+                "key": str(entry.get("kchId") or entry.get("jxbId") or index),
+                "status": timetable_status(entry),
+                "name": entry.get("name") or entry.get("kchId") or "未命名课程",
+                "mask": schedule_cell_mask(entry.get("slots") or []),
+            }
+            for index, entry in enumerate(timetable.get("entries") or [])
+            if str(entry.get("kchId") or "") not in candidate_ids
+        ]
+
+    @staticmethod
+    def _schedule_occupied(existing, rules):
+        statuses = set()
+        for rule in rule_list(rules):
+            if rule["type"] == "include_selected" and rule["enabled"]:
+                statuses.update(rule["params"]["statuses"])
         mask = 0
-        for entry in (timetable or {}).get("entries") or []:
-            if str(entry.get("kchId") or "") in candidate_ids:
-                continue
-            mask |= schedule_cell_mask(entry.get("slots") or [])
+        for entry in existing:
+            if entry["status"] in statuses:
+                mask |= entry["mask"]
         return mask
 
     def _solver_courses(self):
@@ -1516,7 +1559,7 @@ class ScheduleMixin:
                     "credits": _to_float(candidate.get("credits")),
                     "required": bool(candidate.get("required", True)),
                     "currentClassNo": candidate.get("currentClassNo") or "",
-                    "currentJxbIds": candidate.get("currentJxbIds") or [],
+                    "currentClasses": candidate["currentClasses"],
                     "pinnedClassNos": candidate.get("pinnedClassNos") or [],
                     "classes": candidate["classes"],
                 }
@@ -1533,8 +1576,11 @@ class ScheduleMixin:
             "credits": item["credits"],
             "required": item["required"],
             "classNo": chosen["classNo"],
-            "classLabel": _class_label(chosen["classNo"], chosen["jxbId"]),
+            "jxbId": chosen["jxbId"],
+            "doJxbId": chosen["doJxbId"],
+            "classLabel": chosen["classLabel"],
             "isCurrent": bool(chosen.get("current")),
+            "currentStatus": chosen["currentStatus"],
             "teacherName": chosen["teacherName"],
             "location": chosen["location"],
             "sksj": chosen["sksj"],
@@ -1546,13 +1592,91 @@ class ScheduleMixin:
             "alternates": [
                 {
                     "classNo": alt["classNo"],
-                    "classLabel": _class_label(alt["classNo"], alt["jxbId"]),
+                    "classLabel": alt["classLabel"],
                     "teacherName": alt["teacherName"],
                     "sksj": alt["sksj"],
                 }
                 for alt in item["alternates"]
             ],
         }
+
+    def _plan_rows(self, solver, families, loaded_at, offset, limit):
+        base_signature = families[0]["solution"]["signature"] if families else ()
+        base_slots = dict(base_signature)
+        stale_count = sum(
+            1 for timestamp in loaded_at if timestamp and time.time() - timestamp > self.SCHEDULE_STALE_SECONDS
+        )
+        plans = []
+        for index in range(offset, min(len(families), offset + limit)):
+            entry = families[index]
+            solution = entry["solution"]
+            items, skipped = solver.plan_items(solution)
+            metrics = solution["metrics"]
+            slots_by_course = dict(solution["signature"])
+            diff_count = sum(
+                base_slots.get(key) != slots_by_course.get(key)
+                for key in base_slots.keys() | slots_by_course.keys()
+            )
+            warnings = []
+            if not solver.check_conflicts:
+                warnings.append("「上课时间不冲突」已关闭，方案里可能存在时间重叠")
+            if not solver.enforce_one_class:
+                warnings.append("「每门课恰好一个教学班」已关闭，部分课程可能被放弃")
+            for status, label in (("selected", "已选"), ("pending", "初选")):
+                overlaps = [
+                    row["name"] for row in solver.existing if row["status"] == status
+                    and any(row["mask"] & item["chosen"]["mask"] for item in items)
+                ]
+                if overlaps:
+                    warnings.append(f"与{label}课程冲突：" + "、".join(dict.fromkeys(overlaps)))
+            zero_margin = [
+                item for item in items
+                if not item["chosen"]["current"]
+                and item["chosen"]["margin"] is not None and item["chosen"]["margin"] <= 0
+            ]
+            if zero_margin:
+                warnings.append(
+                    "、".join(
+                        f"{item['courseName']}({item['chosen']['classLabel']})"
+                        for item in zero_margin[:4]
+                    )
+                    + " 余量为 0，抢到的概率较低"
+                )
+            if stale_count:
+                warnings.append(f"{stale_count} 门课的教学班信息已超过 10 分钟，余量可能已变化")
+            plans.append(
+                {
+                    "index": index,
+                    "score": list(solution["score"]),
+                    "preferences": solver.preference_results(solution),
+                    "metrics": metrics,
+                    "variantCount": entry["count"],
+                    "diffFromBest": diff_count,
+                    "credits": metrics["credits"],
+                    "courseCount": metrics["courseCount"],
+                    "items": [self._public_plan_item(item) for item in items],
+                    "skipped": skipped,
+                    "warnings": warnings,
+                    "explanations": solver.explain(solution),
+                }
+            )
+        return plans
+
+    def schedule_plan_page(self, plan_id, offset):
+        with self.lock:
+            self._require_auth()
+            self._ensure_schedule_state()
+            plan = self.schedule_plans.get(plan_id)
+            if plan is None:
+                raise ValueError("排课方案已过期，请重新生成")
+            if not 0 <= offset <= len(plan["families"]):
+                raise ValueError("方案起始位置无效")
+            return {
+                "planId": plan_id,
+                "plans": self._plan_rows(
+                    plan["solver"], plan["families"], plan["loadedAt"], offset, self.SCHEDULE_MAX_PLANS
+                ),
+            }
 
     def solve_schedule(self, payload: dict | None = None):
         with self.lock:
@@ -1571,133 +1695,75 @@ class ScheduleMixin:
                 self.schedule_rules = self._normalize_schedule_rules(payload["rules"])
             rules = copy.deepcopy(self.schedule_rules)
             timetable = self.fetch_timetable(refresh=bool(payload.get("refreshTimetable")))
-            occupied = (
-                self._schedule_occupied(timetable)
-                if rules_rule_enabled(rules, "include_selected")
-                else 0
-            )
+            self._sync_current_classes(timetable)
+            existing = self._existing_courses(timetable)
+            occupied = self._schedule_occupied(existing, rules)
             started = time.perf_counter()
             solver = ScheduleSolver(
                 self._solver_courses(),
                 rules,
                 occupied_mask=occupied,
+                existing=existing,
                 max_solutions=int(payload.get("maxSolutions") or 8000),
                 time_budget_ms=int(payload.get("timeBudgetMs") or 700),
             )
-            result = solver.solve()
-            solve_ms = int((time.perf_counter() - started) * 1000)
+            result = solver.solve(family_limit=None)
             max_plans = max(1, int(payload.get("maxPlans") or self.SCHEDULE_MAX_PLANS))
-            ranked, total_families = solver.families(limit=max(200, max_plans * 20))
-            families = (
-                solver.diversify(ranked, max_plans)
-                if payload.get("diversify", True)
-                else ranked[:max_plans]
-            )
-            base_signature = families[0]["solution"]["signature"] if families else ()
-            base_slots = dict(base_signature)
-            plan_id = f"plan-{self.schedule_next_plan_id}"
-            self.schedule_next_plan_id += 1
-            plans = []
-            for index, entry in enumerate(families):
-                solution = entry["solution"]
-                items, skipped = solver.plan_items(solution)
-                metrics = solution["metrics"]
-                diff_count = sum(
-                    1 for key, slots in solution["signature"] if base_slots.get(key) != slots
-                )
-                warnings = []
-                if not solver.check_conflicts:
-                    warnings.append("「不与已排课程冲突」已关闭，方案里可能存在时间重叠")
-                if not solver.enforce_one_class:
-                    warnings.append("「每门课恰好一个教学班」已关闭，部分课程可能被放弃")
-                if not rules_rule_enabled(rules, "include_selected"):
-                    warnings.append("没有把当前课表当作占用，方案与已选课程不保证共存")
-                zero_margin = [item for item in items if item["chosen"]["margin"] is not None and item["chosen"]["margin"] <= 0]
-                if zero_margin:
-                    warnings.append(
-                        "、".join(
-                            f"{item['courseName']}({_class_label(item['chosen']['classNo'], item['chosen']['jxbId'])})"
-                            for item in zero_margin[:4]
-                        )
-                        + " 余量为 0，抢到的概率较低"
-                    )
-                stale = [
-                    candidate["courseName"] or candidate["kchId"]
-                    for candidate in candidates
-                    if candidate.get("classesLoadedAt")
-                    and time.time() - candidate["classesLoadedAt"] > self.SCHEDULE_STALE_SECONDS
-                ]
-                if stale:
-                    warnings.append("教学班数据超过 10 分钟，容量可能已变化：" + "、".join(stale[:4]))
-                plans.append(
-                    {
-                        "index": index,
-                        "score": list(solution["score"]),
-                        "metrics": metrics,
-                        "variantCount": entry["count"],
-                        "diffFromBest": diff_count,
-                        "credits": metrics["credits"],
-                        "courseCount": metrics["courseCount"],
-                        "items": [self._public_plan_item(item) for item in items],
-                        "skipped": skipped,
-                        "warnings": warnings,
-                        "explanations": solver.explain(solution)
-                        if index < 3
-                        else {},
-                    }
-                )
+            loaded_at = [item.get("classesLoadedAt") for item in candidates]
             analysis = {}
-            if total_families == 0:
+            if not result["totalFamilies"]:
                 analysis = self._schedule_infeasible_analysis(solver, rules, occupied)
-            plan = {
-                "planId": plan_id,
-                "createdAt": time.time(),
-                "rules": rules,
-                "solveMs": solve_ms,
-                "nodes": result["nodes"],
-                "totalSolutions": result["totalSolutions"],
-                "totalFamilies": total_families,
-                "truncated": result["truncated"],
-                "infeasibleReason": result["infeasibleReason"],
-                "plans": plans,
-                "analysis": analysis,
-                "solver": solver,
-                "families": families,
-            }
-            self.schedule_plans[plan_id] = plan
-            self.schedule_latest_plan_id = plan_id
-            for stale_id in list(self.schedule_plans)[:-3]:
-                self.schedule_plans.pop(stale_id, None)
-            self._log_info(
-                f"排课求解: {len(plans)} 个方案族 / {result['totalSolutions']} 个可行解 · "
-                f"{solve_ms}ms · 节点 {result['nodes']}"
-                + ("（已截断）" if result["truncated"] else "")
+            return self._store_schedule_plan(
+                solver, result, self._search_inputs(rules, timetable), loaded_at, analysis, started, max_plans
             )
-            if total_families == 0:
-                self._log_warn("排课求解: 没有可行方案，请放宽规则或减少候选课程")
-            return {
-                "planId": plan_id,
-                "solveMs": solve_ms,
-                "nodes": result["nodes"],
-                "totalSolutions": result["totalSolutions"],
-                "totalFamilies": total_families,
-                "truncated": result["truncated"],
-                "infeasibleReason": result["infeasibleReason"],
-                "plans": plans,
-                "analysis": analysis,
-                "rules": rules,
-            }
+
+    def _store_schedule_plan(self, solver, result, inputs, loaded_at, analysis, started, limit):
+        families = result["families"]
+        plans = self._plan_rows(solver, families, loaded_at, 0, limit)
+        plan_id = f"plan-{self.schedule_next_plan_id}"
+        self.schedule_next_plan_id += 1
+        summary = {
+            "planId": plan_id,
+            "rules": solver.rules,
+            "solveMs": int((time.perf_counter() - started) * 1000),
+            "nodes": result["nodes"],
+            "totalSolutions": result["totalSolutions"],
+            "totalFamilies": len(families),
+            "truncated": result["truncated"],
+            "infeasibleReason": result["infeasibleReason"],
+            "analysis": analysis,
+        }
+        self.schedule_plans[plan_id] = {
+            **summary,
+            "createdAt": time.time(),
+            "loadedAt": loaded_at,
+            "solver": solver,
+            "inputs": inputs,
+            "families": families,
+        }
+        self.schedule_latest_plan_id = plan_id
+        for stale_id in list(self.schedule_plans)[:-3]:
+            self.schedule_plans.pop(stale_id, None)
+        self._log_info(
+            f"排课结果: {len(families)} 种课表 / {len(solver.solutions)} 个可行解 · {summary['solveMs']}ms"
+            + ("（已达搜索上限）" if result["truncated"] else "")
+        )
+        if not families:
+            self._log_warn("排课求解: 没有可行方案，请放宽规则或减少候选课程")
+        return {**summary, "plans": plans}
 
     def _schedule_infeasible_analysis(self, solver, rules, occupied):
         """无解时：找出「哪门课导致的」，并检查去掉它是否能解。"""
         blocked = []
         for course in solver.courses:
+            if not course["required"]:
+                continue
             usable = [cls for cls in course["classes"] if not cls["mask"] & occupied]
             if not usable:
                 detail = "所有教学班都与当前课表冲突"
                 if course["excluded"]:
                     detail = "所有教学班都被规则排除：" + "、".join(
-                        f"{row['classNo']}({row['reason']})" for row in course["excluded"][:3]
+                        f"{row['classLabel']}({row['reason']})" for row in course["excluded"][:3]
                     )
                 blocked.append(
                     {
@@ -1708,46 +1774,15 @@ class ScheduleMixin:
                 )
         removable = []
         if len(solver.courses) > 1:
+            courses = self._solver_courses()
             for course in solver.courses:
                 if not course["required"]:
                     continue
-                subset = [item for item in solver.courses if item["key"] != course["key"]]
                 trial = ScheduleSolver(
-                    [
-                        {
-                            "key": item["key"],
-                            "categoryId": item["categoryId"],
-                            "kchId": item["kchId"],
-                            "courseName": item["courseName"],
-                            "credits": item["credits"],
-                            "required": True,
-                            "classes": [
-                                {
-                                    "classNo": cls["classNo"],
-                                    "jxbId": cls["jxbId"],
-                                    "doJxbId": cls["doJxbId"],
-                                    "teacherName": cls["teacherName"],
-                                    "location": cls["location"],
-                                    "sksj": cls["sksj"],
-                                    "slots": cls["slots"],
-                                    "capacity": cls["capacity"],
-                                    "selectedCount": cls["selectedCount"],
-                                }
-                                for cls in item["classes"]
-                            ],
-                        }
-                        for item in subset
-                    ],
-                    {
-                        "rules": [
-                            dict(rule, enabled=False)
-                            if rule.get("type") == "credit_cap"
-                            else rule
-                            for rule in rule_list(rules)
-                        ]
-                    },
+                    [item for item in courses if item["key"] != course["key"]],
+                    rules,
                     occupied_mask=occupied,
-                    max_solutions=200,
+                    max_solutions=1,
                     time_budget_ms=300,
                 )
                 if trial.solve()["totalFamilies"]:

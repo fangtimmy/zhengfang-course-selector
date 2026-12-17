@@ -1,211 +1,218 @@
 import { useState } from "react";
 import { useSnapshot } from "valtio";
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ArrowRightLeft, ChevronRight, Copy, Ellipsis, GripVertical, Plus, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useAppContext } from "../../app/app-context.jsx";
 import { state } from "../../app/state.js";
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { Input } from "../../components/ui/input";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../../components/ui/select";
+import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../../components/ui/dialog";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
 import { Switch } from "../../components/ui/switch";
-import { ParamEditor } from "./RuleParams.jsx";
-import { Plus, Trash2 } from "lucide-react";
+import { entryStatus } from "./ExistingCourses.jsx";
+import { RuleParams } from "./RuleParams.jsx";
+import { ruleSummary, validationError } from "./rules.js";
 
-const TIERS = [1, 2, 3, 4, 5];
-
-function normalizeNumber(value, fallback = 0) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
-  return Math.round(parsed * 100) / 100;
-}
-
-function AddRuleBar({ catalog, onAdd }) {
-  const [type, setType] = useState(catalog[0]?.type || "");
-  if (!catalog.length) return null;
+function RuleEditor({ initial, spec, catalogs, onSave, onClose, busy }) {
+  const [draft, setDraft] = useState(initial);
+  const [error, setError] = useState("");
+  function submit(event) {
+    event.preventDefault();
+    const message = validationError(draft, spec, catalogs);
+    if (message) return setError(message);
+    onSave(draft).then(onClose).catch((reason) => setError(reason.message));
+  }
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <Select value={type} onValueChange={(next) => setType(next)}>
-        <SelectTrigger aria-label="规则类型" className="w-[190px] min-w-[190px] shrink-0" size="sm">
-          <SelectValue>
-            {(value) => catalog.find((spec) => spec.type === value)?.label || value}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectPopup>
-          {catalog.map((spec) => (
-            <SelectItem key={spec.type} value={spec.type}>
-              {spec.label}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
-      <Button size="sm" variant="outline" onClick={() => type && onAdd(type)}>
-        <Plus aria-hidden="true" />添加规则
-      </Button>
-    </div>
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <DialogPopup className="rule-editor" data-kind={spec.kind} closeProps={{ "aria-label": "关闭" }}>
+        <DialogHeader>
+          <DialogTitle className="text-base">{spec.label} · {spec.kind === "soft" ? "软规则" : "硬规则"}</DialogTitle>
+          {spec.hint && <DialogDescription className="text-xs">{spec.hint}</DialogDescription>}
+        </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-col">
+          <DialogPanel plain className="grid gap-4 overflow-y-auto py-4">
+            <RuleParams spec={spec} catalogs={catalogs} params={draft.params} onChange={(patch) => {
+              setDraft((prev) => ({ ...prev, params: { ...prev.params, ...patch } }));
+              setError("");
+            }} />
+            {error && <p role="alert" className="text-xs text-destructive-foreground">{error}</p>}
+          </DialogPanel>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" disabled={busy} />}>取消</DialogClose>
+            <Button type="submit" loading={busy}>{draft.id ? "保存" : "添加规则"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
-function RuleRow({ rule, spec, catalogs, onPatch, onRemove }) {
-  const soft = spec?.kind === "soft";
-  const builtin = Boolean(spec?.builtin);
+function RuleActions({ rule, spec, rows, busy, onChange, onEdit, onMove }) {
+  const soft = spec.kind === "soft";
+  const index = rows.findIndex((row) => row.id === rule.id);
+  function convert() {
+    const next = { ...rule, type: spec.counterpart };
+    if (next.type === "capacity_min" && next.params.minimum == null) onEdit(next);
+    else onChange(next);
+  }
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-card px-2.5 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Switch
-          aria-label={`${spec?.label || rule.type} 启用`}
-          checked={Boolean(rule.enabled)}
-          onCheckedChange={(checked) => onPatch({ enabled: Boolean(checked) })}
-        />
-        <span className={rule.enabled ? "text-[12px] font-medium" : "text-[12px] font-medium text-muted-foreground"}>
-          {spec?.label || rule.type}
-        </span>
-        {builtin ? <Badge size="sm" variant="secondary">内置</Badge> : null}
-        <Badge size="sm" variant={soft ? "outline" : "info"}>{soft ? "偏好" : "硬规则"}</Badge>
-        {soft ? (
-          <>
-            <Select value={String(rule.tier ?? 1)} onValueChange={(next) => onPatch({ tier: Number(next) })}>
-              <SelectTrigger aria-label="优先级层" className="w-[86px] min-w-[86px] shrink-0" size="sm">
-                <SelectValue>{(value) => `第 ${value} 层`}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {TIERS.map((tier) => (
-                  <SelectItem key={tier} value={String(tier)}>
-                    第 {tier} 层
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            <Input
-              aria-label="权重"
-              className="w-16"
-              min="0"
-              size="sm"
-              step="0.1"
-              type="number"
-              value={rule.weight ?? 0}
-              onChange={(event) => onPatch({ weight: normalizeNumber(event.target.value) })}
-            />
-          </>
-        ) : null}
-        {builtin ? null : (
-          <Button
-            aria-label="删除规则"
-            className="ms-auto"
-            size="icon-xs"
-            variant="ghost"
-            onClick={onRemove}
-          >
-            <Trash2 aria-hidden="true" />
-          </Button>
-        )}
-      </div>
-      <div className="ps-0.5">
-        {spec?.params?.length ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            {spec.params.map((field) => (
-              <div key={field.key} className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-muted-foreground">{field.label}</span>
-                <ParamEditor
-                  catalogs={catalogs}
-                  kind={field.kind}
-                  value={(rule.params || {})[field.key]}
-                  onChange={(value) => onPatch({ params: { ...rule.params, [field.key]: value } })}
-                />
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {spec?.hint ? <div className="text-[11px] text-muted-foreground">{spec.hint}</div> : null}
-      </div>
-    </div>
+    <Menu>
+      <MenuTrigger render={<Button size="icon-xs" variant="ghost" className="text-muted-foreground" disabled={busy}
+        aria-label={spec.label + "的操作"} />}><Ellipsis /></MenuTrigger>
+      <MenuPopup align="end">
+        {soft && <>
+          <MenuItem disabled={index <= 0} onClick={() => onMove(rule.id, rows[index - 1]?.id)}><ArrowUp />上移一位</MenuItem>
+          <MenuItem disabled={index >= rows.length - 1} onClick={() => onMove(rule.id, rows[index + 1]?.id)}><ArrowDown />下移一位</MenuItem>
+          <MenuSeparator />
+          <MenuItem disabled={rows[0] === rule} onClick={() => onMove(rule.id, rows[0].id)}><ArrowUpToLine />移到顶部</MenuItem>
+          <MenuItem disabled={rows.at(-1) === rule} onClick={() => onMove(rule.id, rows.at(-1).id)}><ArrowDownToLine />移到底部</MenuItem>
+          <MenuSeparator />
+        </>}
+        {spec.counterpart && <MenuItem onClick={convert}><ArrowRightLeft />转为{soft ? "硬" : "软"}规则</MenuItem>}
+        <MenuItem onClick={() => onChange({ ...rule, id: undefined })}><Copy />复制</MenuItem>
+        <MenuItem variant="destructive" onClick={() => onChange(rule, true)}><Trash2 />删除</MenuItem>
+      </MenuPopup>
+    </Menu>
   );
 }
 
-export function RulesTab() {
-  const app = useAppContext();
+function RuleContent({ rule, spec, catalogs, busy, onEdit, onChange, onMove, rows }) {
   const snap = useSnapshot(state);
-  const rulesDoc = snap.schedule.rules;
-  const catalogs = snap.schedule.catalogs || { rules: [], weeks: [] };
-  const credit = snap.schedule.credit || { max: 0, current: 0, remaining: 0 };
-
-  if (!rulesDoc) return <div className="p-3 text-[12px] text-muted-foreground">规则尚未加载</div>;
-
-  const rules = rulesDoc.rules || [];
-  const specs = new Map((catalogs.rules || []).map((spec) => [spec.type, spec]));
-  const catalog = catalogs.rules || [];
-  const addable = catalog.filter((spec) => !spec.builtin);
-  const enabled = rules.filter((rule) => rule.enabled).length;
-
-  function commit(nextRules) {
-    const next = { ...rulesDoc, rules: nextRules };
-    state.schedule.rules = next;
-    app.schedule.saveRules(next).catch(app.showError);
-  }
-
-  function addRule(type) {
-    const spec = specs.get(type);
-    const used = new Set(rules.map((rule) => rule.id));
-    let id = `${spec?.kind === "soft" ? "soft" : "hard"}-${type}`;
-    let suffix = 2;
-    while (used.has(id)) {
-      id = `${spec?.kind === "soft" ? "soft" : "hard"}-${type}-${suffix}`;
-      suffix += 1;
-    }
-    const rule = {
-      id,
-      type,
-      enabled: true,
-      params: { ...(spec?.defaults || {}) },
-    };
-    if (spec?.kind === "soft") {
-      rule.tier = spec.tier ?? 2;
-      rule.weight = spec.weight ?? 0.5;
-    }
-    commit([...rules, rule]);
-  }
-
-  function patchRule(id, patch) {
-    commit(
-      rules.map((rule) =>
-        rule.id === id ? { ...rule, ...patch, params: patch.params ? { ...rule.params, ...patch.params } : rule.params } : rule
-      )
+  const toggle = () => onChange({ ...rule, enabled: !rule.enabled });
+  const editable = spec.params.length > 0;
+  let detail = ruleSummary(rule, spec, catalogs);
+  if (rule.params.statuses) {
+    const inPool = new Set(snap.schedule.candidates.map((course) => course.kchId));
+    const affected = snap.timetable.entries.filter((entry) =>
+      rule.params.statuses.includes(entryStatus(entry)) && inPool.has(entry.kchId) === (rule.type === "keep_current")
     );
+    const scope = rule.type === "keep_current" ? "候选中" : "候选外";
+    detail = `${scope}的${detail} · ${new Set(affected.map((entry) => entry.kchId || entry.name)).size} 门`;
+  }
+  return (
+    <>
+      <Switch aria-label={`${spec.kind === "soft" ? "软" : "硬"}规则 ${spec.label}`}
+        disabled={busy} checked={rule.enabled} onCheckedChange={toggle} />
+      <Button className="rule-info" variant="ghost" title={detail} disabled={busy}
+        aria-label={(editable ? "编辑" : "切换") + spec.label} onClick={editable ? () => onEdit(rule) : toggle}>
+        <span className="rule-name">
+          <span>{spec.label}</span>
+          {detail && <small>{detail}</small>}
+        </span>
+        {editable && <ChevronRight className="size-3.5 text-muted-foreground" />}
+      </Button>
+      {!spec.builtin && <RuleActions {...{ rule, spec, rows, busy, onChange, onEdit, onMove }} />}
+    </>
+  );
+}
+
+function SortableRule(props) {
+  const { rule, spec, busy, order } = props;
+  const { attributes, listeners, setActivatorNodeRef, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: rule.id, disabled: busy,
+  });
+  return (
+    <li ref={setNodeRef} className="rule-row" data-enabled={rule.enabled} data-dragging={isDragging}
+      style={{ transform: CSS.Translate.toString(transform), transition }}>
+      <Button ref={setActivatorNodeRef} {...attributes} {...listeners} className="rule-grip" size="icon-xs" variant="ghost"
+        aria-label={"拖动排序 " + spec.label} title="拖动排序，或按空格后用上下键移动"><GripVertical /></Button>
+      <span className="rule-order" aria-hidden="true">{order}</span>
+      <RuleContent {...props} />
+    </li>
+  );
+}
+
+function RuleSection({ kind, rules, catalogs, busy, onEdit, onChange, onReorder }) {
+  const soft = kind === "soft";
+  const Icon = soft ? SlidersHorizontal : ShieldCheck;
+  const title = soft ? "软规则" : "硬规则";
+  const specs = catalogs.rules.filter((spec) => spec.kind === kind);
+  const rows = rules.filter((rule) => specs.some((spec) => spec.type === rule.type));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  function move(from, to) {
+    if (!to || from === to) return;
+    const ids = rows.map((item) => item.id);
+    onReorder(arrayMove(rows, ids.indexOf(from), ids.indexOf(to)));
+  }
+  function add(spec) {
+    const next = { type: spec.type, enabled: true, params: spec.defaults };
+    if (spec.params.length) onEdit(next);
+    else onChange(next);
+  }
+  const content = rows.map((rule, index) => {
+    const spec = specs.find((item) => item.type === rule.type);
+    const props = { rule, spec, rows, catalogs, busy, onEdit, onChange, onMove: move, order: index + 1 };
+    if (soft) return <SortableRule key={rule.id} {...props} />;
+    return <li className="rule-row" key={rule.id} data-enabled={rule.enabled}><RuleContent {...props} /></li>;
+  });
+  return (
+    <section data-kind={kind} className="rule-section" aria-label={title}>
+      <header className="rule-header">
+        <div>
+          <h2><Icon />{title}</h2>
+          <p>{soft ? "按 1、2、3…依次比较，前一项打平才看下一项。" : "只有满足全部已启用硬规则的方案才会出现。"}</p>
+        </div>
+        <Menu>
+          <MenuTrigger render={<Button size="sm" variant="outline" disabled={busy} aria-label={"添加" + title} />}>
+            <Plus />添加
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {specs.filter((spec) => !spec.builtin).map((spec) => (
+              <MenuItem key={spec.type} onClick={() => add(spec)}>{spec.label}</MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      </header>
+      {soft ? (
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={({ active, over }) => move(active.id, over?.id)}>
+          <SortableContext items={rows.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+            <ol aria-label="软规则顺序">{content}</ol>
+          </SortableContext>
+        </DndContext>
+      ) : <ul>{content}</ul>}
+      {!rows.length && <p className="p-5 text-center text-sm text-muted-foreground">
+        {soft ? "添加偏好后，可拖动或用菜单调整比较顺序" : "暂时没有可用的硬规则"}
+      </p>}
+    </section>
+  );
+}
+
+export function RulesTab({ busy }) {
+  const app = useAppContext();
+  const schedule = useSnapshot(state.schedule);
+  const { catalogs, rules: doc } = schedule;
+  const [editing, setEditing] = useState(null);
+  const specs = new Map(catalogs.rules.map((spec) => [spec.type, spec]));
+
+  function save(rule, remove = false) {
+    const original = doc.rules.find((item) => item.id === rule.id);
+    let rules;
+    if (remove) rules = doc.rules.filter((item) => item.id !== rule.id);
+    else if (!original || original.type !== rule.type) {
+      rules = [...doc.rules.filter((item) => item.id !== rule.id), rule];
+    } else rules = doc.rules.map((item) => item.id === rule.id ? rule : item);
+    return app.schedule.saveRules({ rules });
   }
 
-  function removeRule(id) {
-    commit(rules.filter((rule) => rule.id !== id));
+  function reorder(soft) {
+    const hard = doc.rules.filter((rule) => specs.get(rule.type).kind === "hard");
+    app.schedule.saveRules({ rules: [...hard, ...soft] }).catch(app.showError);
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-auto p-2">
-      <div className="flex flex-col gap-1">
-        <AddRuleBar catalog={addable} onAdd={addRule} />
-        <div className="text-[11px] text-muted-foreground">
-          共 {rules.length} 条规则，启用 {enabled} 条。硬规则命中即排除教学班；偏好规则只影响排序（先比第 1 层，
-          同层按权重加权）。内置规则不能删除，但可以关掉或改参数。
-        </div>
-        <div className="text-[11px] text-muted-foreground">
-          当前已选 {credit.current} / 上限 {credit.max} 学分，剩余 {credit.remaining}
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-1.5">
-        {rules.map((rule) => (
-          <RuleRow
-            key={rule.id}
-            catalogs={catalogs}
-            rule={rule}
-            spec={specs.get(rule.type)}
-            onPatch={(patch) => patchRule(rule.id, patch)}
-            onRemove={() => removeRule(rule.id)}
-          />
+    <div className="schedule-scroll">
+      <div className="rules-layout">
+        {["hard", "soft"].map((kind) => (
+          <RuleSection key={kind} kind={kind} rules={doc.rules} catalogs={catalogs} busy={busy}
+            onEdit={setEditing} onChange={(...args) => save(...args).catch(app.showError)} onReorder={reorder} />
         ))}
       </div>
+      {editing && <RuleEditor initial={editing} catalogs={catalogs} busy={busy}
+        spec={specs.get(editing.type)} onSave={save} onClose={() => setEditing(null)} />}
     </div>
   );
 }

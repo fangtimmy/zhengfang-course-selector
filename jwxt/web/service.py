@@ -843,7 +843,7 @@ class JWXTWebService(GrabTaskMixin, ScheduleMixin):
                 cxbj = item.get("cxbj", "0")
                 kklxmc = item.get("kklxmc", "")
                 zixf = item.get("zixf", "0")
-                sxbj = item.get("sxbj", "0")
+                sxbj = str(item.get("sxbj", "0"))
                 sfktk = item.get("sfktk", "1")
                 kch_id = str(item.get("t_kch_id") or item.get("kch_id") or "")
                 jxb_id = str(item.get("jxb_id") or "")

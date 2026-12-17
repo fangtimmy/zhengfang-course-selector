@@ -308,7 +308,7 @@ export function WorkspaceTabs() {
         <AcademicStatusView />
       </TabsPanel>
 
-      <TabsPanel value="schedule" className="flex flex-col overflow-hidden">
+      <TabsPanel value="schedule" className="flex min-h-0 flex-col overflow-hidden">
         <ScheduleView />
       </TabsPanel>
     </>

@@ -1,172 +1,183 @@
 import { apiGet, apiPost } from "../../api/client.js";
 import { state } from "../../app/state.js";
 
+export function goTo(view) {
+  state.schedule.activeView = view;
+}
+
 export function createScheduleFeature({ getApp }) {
-  let rulesSeq = 0;
+  const schedule = state.schedule;
+
+  function clearPlans() {
+    schedule.plans = [];
+    schedule.planMeta = null;
+    schedule.selectedPlanIndex = 0;
+    schedule.execution = null;
+  }
 
   function applyState(data) {
-    if (!data) return;
-    state.schedule.candidates = data.candidates || [];
-    if (data.rules) state.schedule.rules = data.rules;
-    if (data.catalogs) state.schedule.catalogs = data.catalogs;
-    if (data.credit) state.schedule.credit = data.credit;
-    state.schedule.latest = data.latestPlan || state.schedule.latest;
-    state.schedule.loaded = true;
+    schedule.candidates = data.candidates;
+    schedule.rules = data.rules;
+    schedule.catalogs = data.catalogs;
+    schedule.credit = data.credit;
+    schedule.loaded = true;
   }
 
   async function loadState() {
-    state.schedule.loading = true;
+    schedule.loading = true;
     try {
       applyState(await apiGet("/api/schedule/state"));
     } finally {
-      state.schedule.loading = false;
+      schedule.loading = false;
     }
   }
 
-  async function addFromTimetable() {
-    state.schedule.status = "正在导入当前课表…";
+  async function changeCandidates(action, payload, message = "") {
+    schedule.loading = true;
+    schedule.status = message;
     try {
-      const res = await apiPost("/api/schedule/candidates", { fromTimetable: true });
-      applyState(res.state);
-      const parts = [`导入 ${res.added} 门课程`];
-      if (res.updated) parts.push(`已有 ${res.updated} 门`);
-      if ((res.unresolved || []).length) parts.push(`${res.unresolved.length} 门无法确定大类`);
-      state.schedule.status = parts.join(" · ");
-      return res;
+      const result = await apiPost("/api/schedule/candidates" + action, payload);
+      clearPlans();
+      applyState(result.state);
+      schedule.status = "";
+      return result;
     } catch (error) {
-      state.schedule.status = error.message || String(error);
+      schedule.status = error.message;
       throw error;
+    } finally {
+      schedule.loading = false;
     }
+  }
+
+  async function addFromTimetable(statuses) {
+    const result = await changeCandidates("", { fromTimetable: true, statuses }, "正在导入当前课表…");
+    const parts = [`导入 ${result.added} 门课程`];
+    if (result.updated) parts.push(`已有 ${result.updated} 门`);
+    if (result.unresolved?.length) {
+      parts.push(`无法确定所属大类：${result.unresolved.map((item) => item.courseName).join("、")}`);
+    }
+    schedule.status = parts.join(" · ");
+    return result;
   }
 
   async function addFromSelection() {
-    const selection = getApp().tree.buildSelectionRule();
-    if (!selection.includes.length) throw new Error("课程树里还没有勾选任何课程或教学班");
-    state.schedule.status = "正在加入勾选的课程…";
-    try {
-      const res = await apiPost("/api/schedule/candidates", { selection });
-      applyState(res.state);
-      state.schedule.status = `加入 ${res.added} 门课程`;
-      return res;
-    } catch (error) {
-      state.schedule.status = error.message || String(error);
-      throw error;
-    }
-  }
-
-  async function removeCandidate(key) {
-    applyState((await apiPost("/api/schedule/candidates/remove", { key })).state);
-  }
-
-  async function clearCandidates() {
-    const res = await apiPost("/api/schedule/candidates/clear", {});
-    applyState(res.state);
-    state.schedule.plans = [];
-    state.schedule.planMeta = null;
-    state.schedule.status = "已清空候选课程";
-  }
-
-  async function updateCandidate(payload) {
-    applyState((await apiPost("/api/schedule/candidates/update", payload)).state);
-  }
-
-  async function loadClasses() {
-    state.schedule.loading = true;
-    state.schedule.status = "正在拉取教学班…";
-    let loaded = 0;
-    const failed = [];
-    try {
-      for (let round = 0; round < 20; round += 1) {
-        const res = await apiPost("/api/schedule/load", {});
-        applyState(res.state);
-        loaded += res.loaded || 0;
-        failed.push(...(res.failed || []));
-        if (!res.pending) break;
+    const tree = getApp().tree;
+    const selection = tree.buildSelectionRule();
+    const includes = [];
+    for (const entry of selection.includes) {
+      const { categoryId, kchId } = entry;
+      const excluded = selection.excludes.filter((item) => item.categoryId === categoryId && item.kchId === kchId);
+      if (!excluded.length || entry.type !== "course") {
+        includes.push(entry);
+        continue;
       }
-      const parts = [`加载 ${loaded} 门课程的教学班`];
-      if (failed.length) parts.push(`失败 ${failed.length} 门`);
-      state.schedule.status = parts.join(" · ");
-      return { loaded, failed };
+      const classes = tree.classBucket(categoryId, kchId);
+      if (!classes) throw new Error("请先展开课程树中排除了部分教学班的课程");
+      for (const item of classes) {
+        if (excluded.some((other) => other.classNo === item.classNo)) continue;
+        includes.push({ categoryId, kchId, type: "class", classNo: item.classNo });
+      }
+    }
+    if (!includes.length) throw new Error("请先在课程树勾选课程或教学班");
+    const result = await changeCandidates("", { selection: { includes } }, "正在加入勾选的课程…");
+    schedule.status = `新增 ${result.added} 门课程，更新 ${result.updated} 门`;
+    return result;
+  }
+
+  async function loadClasses(refresh = false) {
+    schedule.loading = true;
+    schedule.status = refresh ? "正在刷新教学班…" : "正在加载教学班…";
+    try {
+      const result = await apiPost("/api/schedule/load", { refresh });
+      clearPlans();
+      applyState(result.state);
+      const failures = result.failed.map(({ key, error }) => {
+        const name = result.state.candidates.find((item) => item.key === key)?.courseName;
+        return `${name || key}：${error}`;
+      });
+      const empty = result.state.candidates.filter((item) => item.classesLoadedAt && !item.classesLoaded);
+      if (empty.length) failures.push("暂无教学班 · " + empty.map((item) => item.courseName).join("、"));
+      schedule.status = failures.join(" · ") || `已加载 ${result.loaded} 门课程的教学班`;
+      return result;
     } catch (error) {
-      state.schedule.status = error.message || String(error);
+      schedule.status = error.message;
       throw error;
     } finally {
-      state.schedule.loading = false;
+      schedule.loading = false;
     }
   }
 
   async function saveRules(rules) {
-    const seq = ++rulesSeq;
-    const res = await apiPost("/api/schedule/rules", { rules: rules || state.schedule.rules });
-    if (seq === rulesSeq) state.schedule.rules = res.rules;
-    return res.rules;
-  }
-
-  async function solve() {
-    state.schedule.solving = true;
-    state.schedule.status = "求解中…";
+    schedule.loading = true;
     try {
-      const res = await apiPost("/api/schedule/solve", {
-        rules: state.schedule.rules,
-        diversify: true,
-      });
-      state.schedule.plans = res.plans || [];
-      state.schedule.planMeta = res;
-      state.schedule.selectedPlanIndex = 0;
-      state.schedule.activeView = "plans";
-      if (!res.totalFamilies) {
-        state.schedule.status = res.infeasibleReason || "没有可行方案，请放宽规则或减少候选课程";
-      } else {
-        state.schedule.status = `共 ${res.totalSolutions}${res.truncated ? "+" : ""} 个可行解 · ${res.totalFamilies} 个方案族 · ${res.solveMs}ms`;
-      }
-      return res;
-    } catch (error) {
-      state.schedule.status = error.message || String(error);
-      throw error;
+      const result = await apiPost("/api/schedule/rules", { rules, planId: schedule.planMeta?.planId });
+      schedule.rules = result.rules;
+      if (result.ranking) applyPlans(result.ranking);
+      else clearPlans();
     } finally {
-      state.schedule.solving = false;
+      schedule.loading = false;
     }
   }
 
-  async function execute(mode, index) {
-    const planId = state.schedule.planMeta?.planId;
-    if (!planId) throw new Error("请先求解");
-    state.schedule.status = mode === "grab" ? "正在生成抢课任务…" : "正在按方案逐门选课…";
+  function applyPlans(result) {
+    clearPlans();
+    schedule.plans = result.plans;
+    schedule.planMeta = result;
+  }
+
+  async function solve() {
+    schedule.solving = true;
+    try {
+      if (schedule.candidates.some((item) => !item.classesLoaded)) {
+        await loadClasses();
+        if (schedule.candidates.some((item) => !item.classesLoaded)) {
+          schedule.activeView = "candidates";
+          return;
+        }
+      }
+      const result = await apiPost("/api/schedule/solve", { rules: schedule.rules });
+      applyPlans(result);
+      schedule.activeView = "plans";
+    } finally {
+      schedule.solving = false;
+    }
+  }
+
+  async function execute(mode) {
+    const planId = schedule.planMeta?.planId;
+    if (!planId) throw new Error("请先生成方案");
+    if (schedule.executing) return;
+    schedule.executing = true;
+    const index = schedule.selectedPlanIndex;
     const app = getApp();
     try {
-      const res = await apiPost("/api/schedule/execute", {
-        planId,
-        index: index ?? state.schedule.selectedPlanIndex,
-        mode,
-      });
-      if (mode === "select") {
-        const results = res.results || [];
-        const ok = results.filter((item) => item.ok).length;
-        state.schedule.status = `选课完成: ${ok}/${results.length} 门成功`;
-        state.schedule.execution = {
-          mode: "select",
-          message: `${ok}/${results.length} 门成功`,
-          results,
-        };
-        if (res.timetable) {
-          state.timetable = res.timetable;
-          app.timetable.renderTimetable();
-          app.timetable.renderTimetableDetailAll();
-          app.tree.renderTree();
-        }
-      } else {
-        state.schedule.status = `已生成抢课任务 ${res.task?.id || ""}`;
-        state.schedule.execution = {
-          mode: "grab",
-          message: `${res.task?.id || ""} · 候选 ${res.task?.candidateCourseCount ?? 0} 门 / ${res.task?.candidateClassCount ?? 0} 班`,
-          results: [],
-        };
+      const res = await apiPost("/api/schedule/execute", { planId, index, mode });
+      schedule.execution = { mode, index, results: res.results || [], task: res.task };
+      if (res.timetable) {
+        state.timetable = res.timetable;
+        app.timetable.renderTimetable();
+        app.timetable.renderTimetableDetailAll();
+        app.tree.renderTree();
       }
-      state.schedule.activeView = "execute";
       return res;
-    } catch (error) {
-      state.schedule.status = error.message || String(error);
-      throw error;
+    } finally {
+      schedule.executing = false;
+    }
+  }
+
+  async function loadMorePlans() {
+    const { planId, totalFamilies } = schedule.planMeta;
+    const offset = schedule.plans.length;
+    if (offset >= totalFamilies || schedule.loading) return;
+    schedule.loading = true;
+    try {
+      const query = new URLSearchParams({ planId, offset });
+      const page = await apiGet("/api/schedule/plans?" + query);
+      if (page.planId === schedule.planMeta?.planId && offset === schedule.plans.length) {
+        schedule.plans.push(...page.plans);
+      }
+    } finally {
+      schedule.loading = false;
     }
   }
 
@@ -174,12 +185,13 @@ export function createScheduleFeature({ getApp }) {
     loadState,
     addFromTimetable,
     addFromSelection,
-    removeCandidate,
-    clearCandidates,
-    updateCandidate,
+    removeCandidate: (key) => changeCandidates("/remove", { key }),
+    clearCandidates: () => changeCandidates("/clear", {}),
+    updateCandidate: (payload) => changeCandidates("/update", payload),
     loadClasses,
     saveRules,
     solve,
+    loadMorePlans,
     execute,
   };
 }

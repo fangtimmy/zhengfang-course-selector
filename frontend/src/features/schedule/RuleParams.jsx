@@ -1,199 +1,116 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { Check } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../../components/ui/select";
-import { WEEKDAY_LABELS } from "./SlotGrid.jsx";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../components/ui/select";
+import { StatusPicker } from "./ExistingCourses.jsx";
+import { describeTime, periods, weekdays } from "./time.js";
 
-/** 只在失焦/回车时提交，避免打字过程中把 "1-" 这类中间态发给后端。 */
-function ValueInput({ value, format, parse, onCommit, ...props }) {
-  const [text, setText] = useState(() => format(value));
+const days = weekdays.map((_, i) => i + 1);
 
-  // 只跟随外部值同步；format 每次渲染都是新函数，放进依赖会导致打字被重置
-  useEffect(() => {
-    setText(format(value));
-  }, [value]);
+function TimePicker({ params, catalogs, onChange }) {
+  const { cells, weeks } = params;
+  const [custom, setCustom] = useState(!catalogs.weeks.some((option) => option.value === weeks));
+  const chosen = new Set(cells.map(([d, p]) => d + ":" + p));
+  const active = (day, period) => chosen.has(day + ":" + period);
 
-  function commit() {
-    const next = parse(text);
-    if (next === undefined) {
-      setText(format(value));
-      return;
-    }
-    if (next !== value) onCommit(next);
-  }
-
-  return (
-    <Input
-      {...props}
-      value={text}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
-      }}
-    />
-  );
-}
-
-export function parsePeriods(text) {
-  const values = new Set();
-  for (const part of String(text || "").split(/[,，\s、]+/)) {
-    if (!part) continue;
-    if (part.includes("-")) {
-      const [start, end] = part.split("-").map((item) => Number(item));
-      if (Number.isFinite(start) && Number.isFinite(end)) {
-        for (let value = Math.min(start, end); value <= Math.max(start, end); value += 1) values.add(value);
+  function toggle(selectedDays, hours) {
+    const next = cells.filter(([d, p]) => !selectedDays.includes(d) || !hours.includes(p));
+    if (cells.length - next.length !== selectedDays.length * hours.length) {
+      for (const day of selectedDays) {
+        for (const period of hours) next.push([day, period]);
       }
-    } else {
-      const value = Number(part);
-      if (Number.isFinite(value)) values.add(value);
     }
+    onChange({ cells: next });
   }
-  return [...values].filter((value) => value >= 1 && value <= 13).sort((a, b) => a - b);
-}
 
-export function formatPeriods(list) {
-  const sorted = [...new Set((list || []).map(Number).filter((value) => Number.isFinite(value)))].sort((a, b) => a - b);
-  const parts = [];
-  let start = null;
-  let prev = null;
-  for (const value of sorted) {
-    if (start === null) {
-      start = value;
-      prev = value;
-      continue;
-    }
-    if (value === prev + 1) {
-      prev = value;
-      continue;
-    }
-    parts.push(start === prev ? `${start}` : `${start}-${prev}`);
-    start = value;
-    prev = value;
-  }
-  if (start !== null) parts.push(start === prev ? `${start}` : `${start}-${prev}`);
-  return parts.join(",");
-}
-
-function WeekdayPicker({ value, onChange }) {
-  const active = new Set(value || []);
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      {WEEKDAY_LABELS.map((label, index) => {
-        const day = index + 1;
-        const checked = active.has(day);
-        return (
-          <Button
-            key={label}
-            aria-pressed={checked}
-            size="xs"
-            variant={checked ? "default" : "outline"}
-            onClick={() => {
-              const next = new Set(active);
-              if (checked) next.delete(day);
-              else next.add(day);
-              onChange([...next].sort((a, b) => a - b));
-            }}
-          >
-            {label.replace("周", "")}
-          </Button>
-        );
-      })}
+    <div className="grid gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={custom ? "custom" : weeks} onValueChange={(value) => {
+          setCustom(value === "custom");
+          onChange({ weeks: value === "custom" ? "" : value });
+        }}>
+          <SelectTrigger aria-label="周次" size="sm" className="w-auto min-w-24">
+            <SelectValue>{(value) => catalogs.weeks.find((w) => w.value === value)?.label || "指定周次"}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {catalogs.weeks.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+            <SelectItem value="custom">指定周次</SelectItem>
+          </SelectPopup>
+        </Select>
+        {custom && <Input aria-label="指定周次" required size="sm" className="min-w-24 flex-1" placeholder="如 1-6,9,11"
+          value={weeks} onChange={(event) => onChange({ weeks: event.target.value.replaceAll("，", ",") })} />}
+        <Button size="xs" variant="ghost" className="ms-auto" disabled={!cells.length} onClick={() => onChange({ cells: [] })}>清空</Button>
+      </div>
+      <div className="time-picker">
+        <div className="time-row">
+          <span className="text-center text-muted-foreground">节</span>
+          {weekdays.map((label, index) => (
+            <Button key={label} variant="ghost" size="xs" aria-label={label + "全天"}
+              aria-pressed={periods.every((p) => active(index + 1, p))}
+              onClick={() => toggle([index + 1], periods)}>{label}</Button>
+          ))}
+        </div>
+        {periods.map((period) => (
+          <div key={period} className="time-row">
+            <Button variant="ghost" size="xs" aria-label={`每天第${period}节`}
+              aria-pressed={days.every((d) => active(d, period))} onClick={() => toggle(days, [period])}>{period}</Button>
+            {days.map((day) => (
+              <Button className="time-cell" variant="ghost" size="xs" key={day}
+                aria-label={`${weekdays[day - 1]}第${period}节`} aria-pressed={active(day, period)}
+                onClick={() => toggle([day], [period])}>
+                {active(day, period) && <Check />}
+              </Button>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="line-clamp-2 text-xs text-muted-foreground" aria-live="polite">
+        {cells.length ? describeTime(params, catalogs.weeks) : "点击格子选时段，点击星期或节次可整列、整行选择"}
+      </div>
     </div>
   );
 }
 
-function WeeksPicker({ value, onChange, catalogs }) {
-  const options = catalogs?.weeks || [
-    { value: "all", label: "全部周" },
-    { value: "odd", label: "单周" },
-    { value: "even", label: "双周" },
-  ];
-  const known = options.some((option) => option.value === value);
-  return (
-    <Select value={value || "all"} onValueChange={(next) => onChange(next)}>
-      <SelectTrigger className="w-auto min-w-[92px]" size="sm" aria-label="周次">
-        <SelectValue>
-          {(selected) => options.find((option) => option.value === selected)?.label || selected}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectPopup>
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-        {!known && value ? <SelectItem value={value}>{value}</SelectItem> : null}
-      </SelectPopup>
-    </Select>
-  );
-}
-
-/** 根据规则目录里的 params 描述渲染参数控件。 */
-export function ParamEditor({ kind, value, onChange, catalogs }) {
-  if (kind === "weekdays") {
-    return <WeekdayPicker value={value} onChange={onChange} />;
-  }
-  if (kind === "weeks") {
-    return <WeeksPicker value={value} onChange={onChange} catalogs={catalogs} />;
-  }
-  if (kind === "periods") {
+export function RuleParams({ spec, catalogs, params, onChange }) {
+  return spec.params.map((field) => {
+    const { kind, key, placeholder } = field;
+    const mode = spec.kind === "hard" ? field.hardLabel : field.softLabel;
+    const label = mode ? mode + field.label : field.label;
+    if (kind === "statuses") {
+      return <StatusPicker key={key} mode={spec.type} value={params.statuses} onChange={(statuses) => onChange({ statuses })} />;
+    }
+    const value = params[key];
+    if (kind === "timeGrid") {
+      return <TimePicker key={key} catalogs={catalogs} params={params} onChange={onChange} />;
+    }
+    if (kind === "weekdays") {
+      return (
+        <div key={key} className="grid gap-2 text-sm">
+          <span>{label}</span>
+          <div className="flex flex-wrap gap-1">
+            {days.map((day) => {
+              const checked = value.includes(day);
+              return (
+                <Button key={day} variant={checked ? "default" : "outline"} aria-pressed={checked} size="sm"
+                  onClick={() => onChange({ [key]: checked ? value.filter((item) => item !== day) : [...value, day] })}>
+                  {weekdays[day - 1]}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+    const numeric = kind === "number";
     return (
-      <ValueInput
-        aria-label="节次"
-        className="w-24"
-        format={formatPeriods}
-        parse={(text) => {
-          const parsed = parsePeriods(text);
-          return parsed.length ? parsed : undefined;
-        }}
-        placeholder="1-2"
-        value={value}
-        onCommit={onChange}
-      />
+      <label key={key} className="grid gap-2 text-sm">
+        {label}
+        <Input type={numeric ? "number" : "text"} min={numeric ? 0 : undefined} step={key === "minimum" ? 1 : numeric ? 0.01 : undefined}
+          placeholder={spec.type === "capacity_min" ? "请输入最低余量" : placeholder || "多个值用逗号分隔"} value={Array.isArray(value) ? value.join("，") : value ?? ""}
+          onChange={(event) => onChange({ [key]: event.target.value })} />
+      </label>
     );
-  }
-  if (kind === "number") {
-    return (
-      <ValueInput
-        aria-label="数值"
-        className="w-20"
-        format={(item) => (item === null || item === undefined ? "" : String(item))}
-        parse={(text) => {
-          const trimmed = text.trim();
-          if (!trimmed) return null;
-          const parsed = Number(trimmed);
-          return Number.isFinite(parsed) ? parsed : undefined;
-        }}
-        placeholder="不填"
-        type="number"
-        value={value}
-        onCommit={onChange}
-      />
-    );
-  }
-  return (
-    <ValueInput
-      aria-label="列表"
-      className="w-full max-w-[280px]"
-      format={(item) => (Array.isArray(item) ? item.join("，") : String(item ?? ""))}
-      parse={(text) => {
-        const parts = text
-          .replace(/，/g, ",")
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean);
-        return [...new Set(parts)];
-      }}
-      placeholder="逗号分隔"
-      value={value}
-      onCommit={onChange}
-    />
-  );
+  });
 }

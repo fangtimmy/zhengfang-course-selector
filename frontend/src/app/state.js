@@ -72,6 +72,7 @@ export const state = proxy({
     loaded: false,
     loading: false,
     solving: false,
+    executing: false,
     activeView: "candidates",
     candidates: [],
     rules: null,

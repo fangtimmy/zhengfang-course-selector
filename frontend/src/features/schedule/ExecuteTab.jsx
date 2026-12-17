@@ -1,106 +1,60 @@
 import { useSnapshot } from "valtio";
+import { ArrowLeft, ListChecks, Play, RefreshCw } from "lucide-react";
 import { useAppContext } from "../../app/app-context.jsx";
 import { state } from "../../app/state.js";
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { Card, CardPanel } from "../../components/ui/card";
-import { Play, RefreshCw } from "lucide-react";
+import { PlanCourses, PlanNotes } from "./PlanCourses.jsx";
+import { goTo } from "./schedule.js";
 
-export function ExecuteTab() {
+export function ExecuteTab({ busy }) {
   const app = useAppContext();
-  const snap = useSnapshot(state);
-  const schedule = snap.schedule;
-  const plans = schedule.plans || [];
-  const selected = schedule.selectedPlanIndex ?? 0;
-  const plan = plans.find((item) => item.index === selected) || plans[0];
-  const execution = schedule.execution;
-  const results = execution?.results || [];
-  const okCount = results.filter((item) => item.ok).length;
-
+  const { plans, selectedPlanIndex, candidates, execution, executing } = useSnapshot(state.schedule);
+  const plan = plans[selectedPlanIndex];
   if (!plan) {
     return (
-      <div className="flex h-full flex-col items-start gap-2 p-3 text-[12px] text-muted-foreground">
-        <div>还没有方案。</div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            state.schedule.activeView = "plans";
-          }}
-        >
-          去「方案」页求解
-        </Button>
+      <div className="schedule-empty">
+        <ListChecks /><h3>请先选择排课方案</h3>
+        <Button variant="outline" onClick={() => goTo("plans")}><ArrowLeft />查看方案</Button>
       </div>
     );
   }
-
+  const items = plan.items.map((item) => ({ ...item, color: candidates.findIndex((course) => course.key === item.courseKey) % 8 }));
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-auto p-2">
-      <Card>
-        <CardPanel className="flex flex-col gap-2 p-3 text-[12px]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span>当前方案</span>
-            <Badge size="sm" variant="secondary">方案 {plan.index + 1}</Badge>
-            <span className="text-muted-foreground">
-              {plan.metrics?.credits} 学分 · {plan.metrics?.courseCount} 门
-            </span>
-            <Button
-              className="ms-auto"
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                state.schedule.activeView = "plans";
-              }}
-            >
-              换一个方案
-            </Button>
+    <div className="schedule-scroll">
+      <div className="execute-content">
+        <div className="plan-heading">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2>方案 {plan.index + 1}</h2>
+            <span>{items.length} 门课 · {plan.metrics.credits} 学分</span>
           </div>
-          <div className="text-[11px] text-muted-foreground">
-            逐门选课会立刻向教务提交选课请求，按「可选班少、余量小」的顺序依次尝试，某个班失败会自动换该课的备选教学班。
-            生成抢课任务则把整份方案交给抢课调度器持续重试，适合还没到选课时间的场景。
+          <Button size="sm" variant="ghost" onClick={() => goTo("plans")}><ArrowLeft />更换方案</Button>
+        </div>
+        <PlanNotes plan={plan} />
+        <div className="execution-actions">
+          <Button size="sm" disabled={busy || !items.length} onClick={() => app.schedule.execute("select").catch(app.showError)}>
+            <Play />逐门选课
+          </Button>
+          <span>立即提交选课，失败时尝试备选教学班。</span>
+          <Button size="sm" variant="outline" disabled={busy || !items.length} onClick={() => app.schedule.execute("grab").catch(app.showError)}>
+            <RefreshCw />生成抢课任务
+          </Button>
+          <span>立即创建任务，按方案和备选教学班持续尝试。</span>
+        </div>
+        {executing && <p role="status">正在执行…</p>}
+        {execution && (
+          <div className="grid gap-2 text-sm" role="status">
+            <strong>方案 {execution.index + 1} · {execution.mode === "grab" ? "已生成抢课任务" : "选课结果"}</strong>
+            {execution.task && <p>{execution.task.id} · {execution.task.candidateCourseCount} 门课 / {execution.task.candidateClassCount} 个教学班</p>}
+            {execution.results.map((row) => (
+              <p key={row.courseKey} className="text-xs">
+                <span className={row.ok ? "text-success-foreground" : "text-warning-foreground"}>{row.ok ? "成功" : "失败"}</span>
+                <span className="mx-2">{row.courseName}</span>{row.ok ? `${row.classNo} · ${row.teacherName}` : row.message}
+              </p>
+            ))}
           </div>
-          <div className="flex flex-wrap gap-1">
-            <Button size="sm" onClick={() => app.schedule.execute("select", plan.index).catch(app.showError)}>
-              <Play aria-hidden="true" />按方案逐门选课
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => app.schedule.execute("grab", plan.index).catch(app.showError)}>
-              <RefreshCw aria-hidden="true" />生成抢课任务
-            </Button>
-          </div>
-        </CardPanel>
-      </Card>
-
-      {execution ? (
-        <Card>
-          <CardPanel className="flex flex-col gap-1.5 p-3 text-[12px]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-medium">{execution.mode === "select" ? "选课结果" : "抢课任务"}</span>
-              {execution.mode === "select" ? (
-                <Badge size="sm" variant={okCount === results.length ? "success" : "warning"}>
-                  {okCount}/{results.length} 成功
-                </Badge>
-              ) : null}
-              <span className="text-muted-foreground">{execution.message}</span>
-            </div>
-            {execution.mode === "select" && results.length ? (
-              <div className="flex flex-col overflow-hidden rounded-md border border-border text-[11px]">
-                {results.map((item) => (
-                  <div
-                    key={item.courseKey}
-                    className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5 border-b border-border/40 px-2 py-0.5 last:border-b-0"
-                  >
-                    <Badge size="sm" variant={item.ok ? "success" : "error"}>{item.ok ? "成功" : "失败"}</Badge>
-                    <span className="truncate">{item.courseName}</span>
-                    <span className="whitespace-nowrap text-muted-foreground">
-                      {item.ok ? `${item.classNo} · ${item.teacherName || "-"}` : item.message}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </CardPanel>
-        </Card>
-      ) : null}
+        )}
+        <PlanCourses key={plan.index} plan={plan} items={items} />
+      </div>
     </div>
   );
 }

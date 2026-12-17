@@ -140,6 +140,11 @@ class RequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/schedule/state":
                 self._write_json(SERVICE.schedule_state())
                 return
+            if parsed.path == "/api/schedule/plans":
+                self._write_json(SERVICE.schedule_plan_page(
+                    query.get("planId", [""])[0], int(query.get("offset", ["0"])[0])
+                ))
+                return
             self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
             self._write_api_error(exc)

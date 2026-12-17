@@ -1,162 +1,202 @@
 import { useState } from "react";
 import { useSnapshot } from "valtio";
+import { Check, ChevronDown, ChevronRight, FolderTree, ListPlus, Pin, RefreshCw, Trash2 } from "lucide-react";
 import { useAppContext } from "../../app/app-context.jsx";
 import { state } from "../../app/state.js";
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Spinner } from "../../components/ui/spinner";
+import { Switch } from "../../components/ui/switch";
 import { cx } from "../../shared/utils.js";
-import { ChevronDown, ChevronRight, Eraser, Import, ListPlus, RefreshCw, Trash2 } from "lucide-react";
+import { CurrentMark, entryStatus, ImportTimetable, statusLabels } from "./ExistingCourses.jsx";
 
-function ClassList({ candidate }) {
+function labelFor(item) {
+  const no = String(item.classNo || "");
+  return item.classLabel || (no.length > 12 ? "…" + no.slice(-6) : no || "班号未定");
+}
+
+function matchesEntry(item, entry) {
+  return (entry.jxbId && (entry.jxbId === item.jxbId || entry.jxbId === item.classNo))
+    || (entry.doJxbId && entry.doJxbId === item.doJxbId) || (entry.classNo && entry.classNo === item.classNo);
+}
+
+function ClassList({ course, current, busy }) {
   const app = useAppContext();
-  const pinned = new Set(candidate.pinnedClassNos || []);
+  const pinned = course.pinnedClassNos;
+  const currentByClass = new Map();
+  for (const item of course.classes) {
+    const entry = current.find((row) => matchesEntry(item, row));
+    if (entry) currentByClass.set(item, entry);
+  }
+  const ordered = [...currentByClass.keys(), ...course.classes.filter((item) => !currentByClass.has(item))];
+  function pin(no, checked) {
+    const next = checked ? [...pinned, no] : pinned.filter((id) => id !== no);
+    app.schedule.updateCandidate({ key: course.key, pinnedClassNos: next }).catch(app.showError);
+  }
+  const missing = pinned.filter((no) => !course.classes.some((item) => item.classNo === no));
   return (
-    <div className="flex flex-col gap-0.5 py-1 ps-6">
-      {(candidate.classes || []).map((cls) => {
-        const classNo = String(cls.classNo || "");
+    <div className="candidate-classes">
+      {course.classes.length > 0 && (
+        <div className="class-pin-tip"><Pin />{pinned.length ? "仅从勾选的教学班中排课" : "勾选可限定教学班，留空时全部参与排课"}</div>
+      )}
+      {current.filter((entry) => !course.classes.some((item) => matchesEntry(item, entry))).map((entry) => (
+        <div key={entry.jxbId || entry.classNo} className="class-pin-tip"><CurrentMark status={entryStatus(entry)} />{labelFor(entry)} {entry.teacherName} · {entry.sksj || "时间待定"}</div>
+      ))}
+      {ordered.map((item) => {
+        const no = String(item.classNo || "");
+        const chosen = currentByClass.get(item);
+        const full = Number(item.capacity) <= Number(item.selectedCount);
         return (
-          <div
-            key={classNo || cls.jxbId}
-            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded px-1 py-0.5 text-[11px] hover:bg-accent/40"
-          >
-            <Checkbox
-              aria-label={`锁定教学班 ${classNo}`}
-              checked={pinned.has(classNo)}
-              onCheckedChange={() => {
-                const next = new Set(pinned);
-                if (next.has(classNo)) next.delete(classNo);
-                else next.add(classNo);
-                app.schedule.updateCandidate({ key: candidate.key, pinnedClassNos: [...next] }).catch(app.showError);
-              }}
-            />
-            <div className="min-w-0">
-              <span className="font-medium">{classNo || "无班号"}</span>
-              <span className="text-muted-foreground"> · {cls.teacherName || "未标注教师"}</span>
-              <div className="truncate text-muted-foreground">{cls.sksj || "无固定时段"}</div>
-            </div>
-            <span className={cx("whitespace-nowrap text-muted-foreground", cls.capacity != null && Number(cls.capacity) - Number(cls.selectedCount) <= 0 && "text-destructive")}>
-              {cls.selectedCount ?? "-"}/{cls.capacity ?? "-"}
+          <label key={item.jxbId || item.doJxbId || no} className={cx("candidate-class", chosen && "is-current", chosen && entryStatus(chosen) === "pending" && "is-pending")}>
+            <Checkbox aria-label={`限定教学班 ${labelFor(item)} ${item.teacherName}`} checked={pinned.includes(no)}
+              disabled={busy || !no} onCheckedChange={(checked) => pin(no, checked)} />
+            <span className="grid min-w-0 gap-1">
+              <span className="flex flex-wrap items-center gap-2">
+                <span title={no}>{labelFor(item)}</span>
+                {item.teacherName || "教师待定"}{chosen && <CurrentMark status={entryStatus(chosen)} />}
+              </span>
+              <span className="text-xs text-muted-foreground">{item.sksj || "无固定时段"}{item.location && " · " + item.location}</span>
             </span>
-          </div>
+            <span title="已选人数 / 容量" className={full && !chosen ? "text-warning-foreground" : "text-muted-foreground"}>
+              {item.selectedCount ?? "?"} / {item.capacity ?? "?"}
+            </span>
+          </label>
         );
       })}
-      {!(candidate.classes || []).length ? (
-        <div className="py-1 text-[11px] text-muted-foreground">还没有教学班数据，先点「拉取教学班」。</div>
-      ) : null}
+      {!!course.classes.length && missing.map((no) => (
+        <div key={no} className="class-pin-tip text-warning-foreground">已限定的班号 {no} 暂无数据
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => pin(no, false)}>解除限定</Button>
+        </div>
+      ))}
+      {!course.classesLoaded && <Button variant="outline" size="xs" disabled={busy}
+        onClick={() => app.schedule.loadClasses().catch(app.showError)}>加载待排课程的教学班</Button>}
     </div>
   );
 }
 
-function CandidateRow({ candidate }) {
+function CandidateRow({ course, current, busy, enforceRequired }) {
   const app = useAppContext();
-  const [expanded, setExpanded] = useState(false);
-  const pinned = candidate.pinnedClassNos || [];
-
+  const [open, setOpen] = useState(false);
+  const pinned = course.pinnedClassNos.length;
+  const statuses = [...new Set(current.map(entryStatus))];
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const required = enforceRequired && course.required;
   return (
-    <div className="border-b border-border/40 px-2 py-1 last:border-b-0">
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] items-center gap-2 text-[12px]">
-        <Checkbox
-          aria-label={`${candidate.courseName} 必须选上`}
-          checked={Boolean(candidate.required)}
-          onCheckedChange={(checked) =>
-            app.schedule.updateCandidate({ key: candidate.key, required: Boolean(checked) }).catch(app.showError)
-          }
-        />
-        <Button
-          className="min-w-0 justify-start gap-1 px-0"
-          variant="ghost"
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
-          <span className="truncate">{candidate.courseName}</span>
-          <span className="shrink-0 text-muted-foreground">· {candidate.kchId}</span>
+    <div>
+      <div className={cx("candidate-line", statuses.includes("selected") && "is-current", statuses.includes("pending") && "is-pending", open && "is-open")}>
+        <Button variant="ghost" className="candidate-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Chevron className="size-4 text-muted-foreground" />
+          <span className="grid min-w-0 gap-1 text-left">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate" title={course.courseName}>{course.courseName}</span>
+              {statuses.map((status) => <CurrentMark key={status} status={status} />)}
+            </span>
+            <span className="candidate-subline">
+              <span>{course.kchId}</span>
+              {current.map((entry) => <span key={entry.jxbId || entry.classNo} title={entry.classNo}>{labelFor(entry)} {entry.teacherName}</span>)}
+            </span>
+          </span>
         </Button>
-        <span className="whitespace-nowrap text-muted-foreground">{candidate.credits} 学分</span>
-        <Badge size="sm" variant={candidate.classesLoaded ? "secondary" : "outline"}>
-          {candidate.classesLoaded ? `${candidate.classCount} 班` : "未加载"}
-        </Badge>
-        <span className="flex items-center gap-1 whitespace-nowrap text-[11px]">
-          {candidate.currentClassNo ? <Badge size="sm" variant="info">当前 {candidate.currentClassNo}</Badge> : null}
-          {pinned.length ? <Badge size="sm" variant="warning">锁定 {pinned.join("/")}</Badge> : null}
-          {candidate.stale ? <Badge size="sm" variant="warning">数据偏旧</Badge> : null}
-        </span>
-        <Button
-          aria-label={`移除 ${candidate.courseName}`}
-          size="icon-xs"
-          variant="ghost"
-          onClick={() => app.schedule.removeCandidate(candidate.key).catch(app.showError)}
-        >
-          <Trash2 aria-hidden="true" />
+        <span>{course.credits}<span className="candidate-unit"> 学分</span></span>
+        <Button size="xs" variant="ghost" className="candidate-scope" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {pinned > 0 ? <><Pin className="size-3" />限定 {pinned} 班</> : course.classesLoaded ? `全部 ${course.classCount} 班` : course.classesLoadedAt ? "暂无班级" : "待加载"}
         </Button>
+        <label className="candidate-required" title={enforceRequired ? "关闭后，该课程可以跳过" : "硬规则中已允许跳过所有课程"}>
+          <Switch aria-label={course.courseName + " 必须排入"} disabled={busy || !enforceRequired} checked={required}
+            onCheckedChange={(checked) => app.schedule.updateCandidate({ key: course.key, required: checked }).catch(app.showError)} />
+          <span>{required ? "必选" : "可选"}</span>
+        </label>
+        <Button variant="ghost" size="icon-xs" className="schedule-remove" disabled={busy} aria-label={"移除 " + course.courseName}
+          onClick={() => app.schedule.removeCandidate(course.key).catch(app.showError)}><Trash2 /></Button>
       </div>
-      {expanded ? <ClassList candidate={candidate} /> : null}
+      {open && <ClassList course={course} current={current} busy={busy} />}
     </div>
   );
 }
 
-export function CandidateTab() {
+export function CandidateTab({ busy }) {
   const app = useAppContext();
   const snap = useSnapshot(state);
-  const schedule = snap.schedule;
-  const candidates = schedule.candidates || [];
-  const unloaded = candidates.filter((candidate) => !candidate.classesLoaded).length;
-  const classCount = candidates.reduce((total, candidate) => total + (candidate.classCount || 0), 0);
-  const credits = candidates.reduce((total, candidate) => total + Number(candidate.credits || 0), 0);
-  const pinned = candidates.filter((candidate) => (candidate.pinnedClassNos || []).length).length;
+  const { schedule, timetable } = snap;
+  const { candidates, rules } = schedule;
+  const [statusFilter, setStatusFilter] = useState(null);
+  const unloaded = candidates.filter((course) => !course.classesLoaded).length;
+  const stale = candidates.filter((course) => course.stale).length;
+  const inPool = new Set(candidates.map((course) => course.kchId));
+  const current = timetable.entries;
+  const byStatus = Object.keys(statusLabels).map((status) => {
+    const ids = new Set(current.filter((entry) => entryStatus(entry) === status).map((entry) => entry.kchId));
+    return { status, courses: candidates.filter((course) => ids.has(course.kchId)) };
+  });
+  const filtered = byStatus.find(({ status, courses }) => status === statusFilter && courses.length);
+  const enforceRequired = rules.rules.some((rule) => rule.type === "one_class_per_course" && rule.enabled);
+  const visible = filtered?.courses || candidates;
+  const credits = candidates.reduce((total, course) => total + course.credits, 0);
+  const includes = app.tree.buildSelectionRule().includes;
+  const checked = new Set(includes.map((item) => item.kchId));
+  const remaining = current.filter((item) => !inPool.has(item.kchId));
+  const treeAction = checked.size ? () => app.schedule.addFromSelection().catch(app.showError) : () => app.tree.switchTab("tree");
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 p-2">
-      <div className="flex flex-wrap items-center gap-1">
-        <Button size="sm" variant="outline" onClick={() => app.schedule.addFromTimetable().catch(app.showError)}>
-          <Import aria-hidden="true" />导入当前课表
+    <div className="candidate-tab">
+      <div className="schedule-actions candidate-tools">
+        <ImportTimetable busy={busy} disabled={!current.length} />
+        <Button size="sm" variant="outline" disabled={busy} onClick={treeAction}>
+          {checked.size ? <><ListPlus />加入勾选的 {checked.size} 门课</> : <><FolderTree />去课程树勾选</>}
         </Button>
-        <Button size="sm" variant="outline" onClick={() => app.schedule.addFromSelection().catch(app.showError)}>
-          <ListPlus aria-hidden="true" />加入课程树勾选
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={schedule.loading || !unloaded}
-          onClick={() => app.schedule.loadClasses().catch(app.showError)}
-        >
-          {schedule.loading ? <Spinner /> : <RefreshCw aria-hidden="true" />}
-          拉取教学班{unloaded ? `(${unloaded})` : ""}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!candidates.length}
-          onClick={() => app.schedule.clearCandidates().catch(app.showError)}
-        >
-          <Eraser aria-hidden="true" />清空
-        </Button>
+        {!!candidates.length && <>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => app.schedule.loadClasses(!unloaded).catch(app.showError)}>
+            <RefreshCw />{unloaded ? `加载教学班 (${unloaded})` : "刷新教学班"}
+          </Button>
+          <Button size="sm" variant="ghost" className="ms-auto text-muted-foreground" disabled={busy}
+            onClick={() => app.schedule.clearCandidates().catch(app.showError)}><Trash2 />清空</Button>
+        </>}
       </div>
-
-      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
-        <Badge size="sm" variant="outline">候选 {candidates.length} 门</Badge>
-        <Badge size="sm" variant="outline">已加载 {candidates.length - unloaded} 门</Badge>
-        <Badge size="sm" variant="outline">教学班 {classCount} 个</Badge>
-        <Badge size="sm" variant="outline">合计 {Math.round(credits * 10) / 10} 学分</Badge>
-        {pinned ? <Badge size="sm" variant="warning">锁定 {pinned} 门</Badge> : null}
-      </div>
-
-      {!candidates.length ? (
-        <div className="rounded-lg border border-dashed border-border px-3 py-6 text-[12px] text-muted-foreground">
-          还没有候选课程。可以「导入当前课表」，或者在课程树里勾选课程 / 教学班后点「加入课程树勾选」。
-          勾选教学班会锁定那个班，勾选课程则允许在它的所有教学班里挑。
+      <div className="candidate-body">
+        <div className="candidate-stats">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong>{candidates.length} 门候选</strong>
+            <span>{Math.round(credits * 100) / 100} 学分</span>
+            {!!stale && <span className="text-warning-foreground">{stale} 门数据超过 10 分钟</span>}
+            {byStatus.map(({ status, courses }) => courses.length > 0 && (
+              <Button key={status} size="xs" variant="ghost" aria-pressed={statusFilter === status}
+                className={cx("current-filter", status === "pending" && "is-pending")}
+                onClick={() => setStatusFilter(statusFilter === status ? null : status)}>
+                {statusFilter === status && <Check />}{statusLabels[status]} {courses.length} 门
+              </Button>
+            ))}
+          </div>
+          <span>当前课表 {timetable.currentCredit} / {timetable.maxCredit} 学分</span>
         </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border">
-          {candidates.map((candidate) => (
-            <CandidateRow key={candidate.key} candidate={candidate} />
-          ))}
-        </div>
-      )}
-
-      <div className="text-[11px] text-muted-foreground">
-        取消勾选 = 这门课可以放弃（会进入背包模式，方案数会明显变多）；展开课程可以锁定某个教学班。
+        {schedule.status && <div className="candidate-feedback" role="status">{schedule.loading && <Spinner />}{schedule.status}</div>}
+        {!!candidates.length && (
+          <div className="candidate-table">
+            <div className="candidate-line candidate-heading">
+              <span>课程 / 当前教学班</span><span>学分</span><span>教学班范围</span><span>排课要求</span>
+            </div>
+            {visible.map((course) => <CandidateRow key={course.key} course={course} busy={busy} enforceRequired={enforceRequired}
+              current={current.filter((entry) => entry.kchId === course.kchId)} />)}
+          </div>
+        )}
+        {!candidates.length && !remaining.length && (
+          <div className="schedule-empty">
+            <FolderTree /><h3>还没有候选课程</h3>
+            <p>可从课程树勾选整门课，也可以只选其中几个教学班。</p>
+          </div>
+        )}
+        {remaining.length > 0 && !filtered && (
+          <section className="candidate-preview">
+            <h3>当前课表 · 待加入候选</h3>
+            <div className="candidate-table">
+              {remaining.map((entry) => (
+                <div className="current-preview-row" key={entry.jxbId || entry.kchId}>
+                  <CurrentMark status={entryStatus(entry)} /><strong>{entry.name}</strong><span>{labelFor(entry)} {entry.teacherName}</span>
+                  <span className="ms-auto">{entry.creditValue} 学分</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

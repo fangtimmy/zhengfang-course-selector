@@ -1,59 +1,63 @@
 import { useMemo } from "react";
+import { Button } from "../../components/ui/button";
 import { cx } from "../../shared/utils.js";
+import { statusLabels } from "./ExistingCourses.jsx";
+import { periods, weekdays } from "./time.js";
 
-export const WEEKDAY_LABELS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-export const PERIODS = Array.from({ length: 13 }, (_, index) => index + 1);
-
-export function SlotGrid({ items }) {
-  const cells = useMemo(() => {
-    const map = new Map();
-    (items || []).forEach((item, index) => {
-      for (const slot of item.slots || []) {
-        const key = `${slot[1]}-${slot[2]}`;
-        const bucket = map.get(key) || [];
-        if (!bucket.includes(index)) bucket.push(index);
-        map.set(key, bucket);
+function weekBlocks(items, week) {
+  const cells = weekdays.map(() => periods.map(() => []));
+  for (const item of items) {
+    for (const [w, d, p] of item.slots || []) {
+      if (week && week !== w) continue;
+      const cell = cells[d - 1]?.[p - 1];
+      if (cell && !cell.includes(item)) cell.push(item);
+    }
+  }
+  // 只合并相邻且课程集合相同的格子，分段周与重叠课程都可分别查看。
+  const blocks = [];
+  for (const [day, column] of cells.entries()) {
+    let last;
+    for (const [period, courses] of column.entries()) {
+      if (!courses.length) {
+        last = null;
+        continue;
       }
-    });
-    return map;
-  }, [items]);
-
-  return (
-    <div className="inline-grid shrink-0 grid-cols-[auto_repeat(7,22px)] gap-px text-[10px] leading-none">
-      <div />
-      {WEEKDAY_LABELS.map((label) => (
-        <div key={label} className="pb-0.5 text-center text-muted-foreground">
-          {label.replace("周", "")}
-        </div>
-      ))}
-      {PERIODS.map((period) => (
-        <PeriodRow key={period} cells={cells} period={period} />
-      ))}
-    </div>
-  );
+      if (last && courses.length === last.courses.length && courses.every((item, i) => item === last.courses[i])) {
+        last.span += 1;
+      } else {
+        last = { day, period, span: 1, courses };
+        blocks.push(last);
+      }
+    }
+  }
+  return blocks;
 }
 
-function PeriodRow({ period, cells }) {
+export function SlotGrid({ items, week, onInspect, changed }) {
+  const blocks = useMemo(() => weekBlocks(items, week), [items, week]);
   return (
-    <>
-      <div className="pr-1 text-right text-muted-foreground">{period}</div>
-      {WEEKDAY_LABELS.map((label, index) => {
-        const occupants = cells.get(`${index + 1}-${period}`) || [];
-        return (
-          <div
-            key={`${label}-${period}`}
-            className={cx(
-              "h-[13px] rounded-[2px] border border-transparent",
-              occupants.length ? "bg-primary/70" : "bg-muted/40"
-            )}
-            title={occupants.length ? `第 ${occupants.map((value) => value + 1).join("、")} 门课` : ""}
-          >
-            {occupants.length > 1 ? (
-              <span className="block text-center text-[8px] text-primary-foreground">{occupants.length}</span>
-            ) : null}
-          </div>
-        );
-      })}
-    </>
+    <div className="plan-week" aria-label={week ? `第 ${week} 周课表` : "全学期课表"}>
+      <div className="week-axis week-label">节</div>
+      {weekdays.map((day) => <div key={day} className="week-label">{day}</div>)}
+      {periods.map((period) => (
+        <div key={period} className="week-period" style={{ gridRow: period + 1 }}>
+          <span className="week-axis">{period}</span>
+          {weekdays.map((day) => <span key={day} />)}
+        </div>
+      ))}
+      {blocks.map(({ day, period, courses, span }) => (
+        <div key={`${day}-${period}`} className="week-block" style={{ gridRow: `${period + 2} / span ${span}`, gridColumn: day + 2 }}>
+          {courses.map((item) => (
+            <Button variant="ghost" key={item.courseKey} data-color={item.color}
+              className={cx("week-course", changed.has(item.courseKey) && "is-different")}
+              onClick={() => onInspect(item)} title={[item.courseName, item.teacherName, item.sksj, item.location].filter(Boolean).join(" · ")}>
+              <span>{item.courseName}</span>
+              {span >= 2 && courses.length === 1 && <small>{item.fixed ? statusLabels[item.currentStatus] + "占用" : item.teacherName || item.classLabel}</small>}
+              {span >= 3 && courses.length === 1 && item.location && <small>{item.location}</small>}
+            </Button>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }

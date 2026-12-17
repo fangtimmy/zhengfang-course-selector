@@ -24,9 +24,11 @@ export function constrainLayoutVars() {
   const timetablePanel = document.getElementById("tab-timetable");
   const rightPane = document.querySelector(".right-pane");
   if (mainLayout && window.innerWidth > 960) {
-    const current = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--left-pane-width")) || mainLayout.clientWidth * 0.65;
-    const next = clamp(current, 360, Math.max(420, mainLayout.clientWidth - 280 - 6));
-    document.documentElement.style.setProperty("--left-pane-width", `${next}px`);
+    const saved = document.documentElement.style.getPropertyValue("--left-pane-width");
+    if (saved.endsWith("px")) {
+      const next = clamp(parseFloat(saved), 360, Math.max(420, mainLayout.clientWidth - 286));
+      document.documentElement.style.setProperty("--left-pane-width", next + "px");
+    }
   }
   if (timetablePanel) {
     const current = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--detail-height")) || 150;
