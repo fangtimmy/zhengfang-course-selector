@@ -1,4 +1,4 @@
-.log-shell {
+.log-shell, .activity-shell {
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
@@ -8,17 +8,14 @@
 }
 
 .activity-shell {
-  display: flex;
   flex: 0 0 var(--activity-height);
   min-height: 120px;
   max-height: calc(100vh - 120px);
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--vscode-panel-bg);
 }
 
 
 .log-list {
+  overflow:auto;
   flex: 1;
   padding: 3px 0 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

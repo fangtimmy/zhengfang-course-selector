@@ -113,8 +113,7 @@
 .rule-section,
 .candidate-table,
 .plan-courses,
-.plan-week,
-.execution-actions {
+.plan-week {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--card);
@@ -766,11 +765,6 @@
 }
 
 .course-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--course); }
-.execute-content { max-width: 960px; margin-inline: auto; display: grid; gap: 14px; }
-.execute-content .plan-heading { padding: 0; }
-.execute-content .plan-notes { margin: 0; }
-.execution-actions { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 10px 16px; padding: 15px; }
-.execution-actions span { color: var(--subtle); font-size: 12px; }
 
 @container workspace (max-width: 800px) {
   .rules-layout { grid-template-columns: 1fr; }
