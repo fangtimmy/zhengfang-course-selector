@@ -17,7 +17,7 @@ export function TabsList({
   className,
   children,
   ...props
-}: React.ComponentProps<typeof TabsPrimitive.List> & { variant?: string }) {
+}: React.ComponentProps<typeof TabsPrimitive.List> & { variant?: "default" | "underline" }) {
   return (
     <TabsPrimitive.List
       className={cn(
@@ -34,7 +34,7 @@ export function TabsList({
       {children}
       <TabsPrimitive.Indicator
         className={cn(
-          "absolute bottom-0 left-0 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) -translate-y-(--active-tab-bottom) transition-[width,translate] duration-200 ease-in-out",
+          "absolute bottom-0 left-0 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) -translate-y-(--active-tab-bottom)",
           variant === "underline"
             ? "z-10 bg-primary data-[orientation=horizontal]:h-0.5 data-[orientation=vertical]:w-0.5 data-[orientation=vertical]:-translate-x-px data-[orientation=horizontal]:translate-y-px"
             : "-z-1 rounded-md bg-background shadow-sm/5 dark:bg-input",
