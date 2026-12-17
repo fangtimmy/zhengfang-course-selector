@@ -8,7 +8,7 @@
 
 ## App shape
 - `server/index.ts` serves `dist/`, Swagger UI at `/docs`, the OpenAPI document at `/openapi.json` and Hono routes under `/api/v1`.
-- `server/client/` handles JWXT requests and caches. `server/session.ts` owns the in-memory account. Restarting requires a new login. The SSL setting applies to the active transport and address probes.
+- `server/client/` handles JWXT requests and caches. `server/session.ts` keeps separate in-memory logins with one active account shared by the UI and API. `server/accounts.ts` persists saved credentials and the last successful address. Restarting requires a new login. The SSL setting applies to the active transport and address probes.
 - `server/jobs.ts` owns queueing and cancellation. Event subscriptions read local state. Keep single-class submissions separate from bulk reads and scheduling in `server/schedule/`.
 - Edit React TSX in `frontend/src/`. Share UI primitives through `components/ui/` and tokens through `styles/coss-theme.css`. Monaco is loaded locally on demand for the raw academic source.
 - Keep `.jwxt_credentials.json`, HAR captures, caches, dependencies and generated assets out of commits. Use `tests/school.ts` for local smoke tests with synthetic data.
