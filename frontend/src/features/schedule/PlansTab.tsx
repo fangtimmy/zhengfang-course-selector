@@ -6,6 +6,7 @@ import { useAppContext } from "../../app/app-context";
 import { state } from "../../app/state";
 import { Button } from "../../components/ui/button";
 import { WeekSelect } from "../../components/WeekSelect";
+import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
 import { Spinner } from "../../components/ui/spinner";
 import { cx } from "../../shared/utils";
 import { entryStatus } from "./ExistingCourses";
@@ -79,10 +80,10 @@ function EmptyPlans({ schedule, busy }: { schedule: View<Schedule>; busy: boolea
 
 function preferenceMeta(plan: View<Plan>, first: View<Plan>, rules: View<Rule[]>, catalogs: View<Catalogs>) {
   const preferences = plan.preferences || [];
-  if (plan.index === 0) return "软规则综合最优";
-  if (!preferences.length || !first.preferences?.length) return "与首选课程安排不同";
+  if (plan.index === 0) return "";
+  if (!preferences.length || !first.preferences?.length) return "";
   const index = preferences.findIndex((item, i) => item.score !== first.preferences[i]?.score);
-  if (index < 0) return "偏好相同，课程安排不同";
+  if (index < 0) return "";
   const preference = preferences[index];
   const rule = rules.find((item) => item.id === preference.id);
   const spec = catalogs.rules.find((item) => item.type === rule?.type);
@@ -111,12 +112,12 @@ function PlanStrip({
   const first = plans[0];
   return (
     <aside className="plan-strip" aria-label="可选方案">
-      <div className="plan-strip-overview">
-        <span>候选方案</span>
-        <strong>{meta.totalFamilies}</strong>
-        <small title={`${meta.totalSolutions} 个可行选班组合 · ${meta.solveMs} ms`}>
-          {meta.truncated ? "已达到搜索上限" : `${meta.totalSolutions} 个选班组合`}
-        </small>
+      <div
+        className="plan-strip-overview"
+        title={meta.totalSolutions + " 个可行选班组合 · " + meta.solveMs + " ms"}
+      >
+        {meta.totalFamilies} 个方案
+        {meta.truncated && <span>已达搜索上限</span>}
       </div>
       <div className="plan-strip-scroll">
         {plans.map((plan) => {
@@ -126,6 +127,7 @@ function PlanStrip({
               key={plan.index}
               variant="ghost"
               className="plan-option"
+              title={preferenceMeta(plan, first, rules, catalogs) || undefined}
               aria-pressed={selected === plan.index}
               onClick={() => {
                 state.schedule.selectedPlanIndex = plan.index;
@@ -133,16 +135,11 @@ function PlanStrip({
             >
               <span className="plan-option-top">
                 <strong>方案 {plan.index + 1}</strong>
-                {selected === plan.index ? (
-                  <Check />
-                ) : plan.index === 0 ? (
-                  <span className="plan-first">首选</span>
-                ) : null}
+                {selected === plan.index && <Check />}
               </span>
               <span className="plan-option-stats">
-                {plan.metrics.credits} 学分 · 早八 {early} · 晚课 {late} · 空 {free.length} 天
+                早八 {early} · 晚课 {late} · 空 {free.length} 天
               </span>
-              <small>{preferenceMeta(plan, first, rules, catalogs)}</small>
             </Button>
           );
         })}
@@ -197,86 +194,6 @@ function Difference({
   );
 }
 
-function PlanFacts({
-  plan,
-  occupied,
-  week,
-}: {
-  plan: View<Plan>;
-  occupied: View<PlanItem[]>;
-  week: number | null;
-}) {
-  const all = [...plan.items, ...occupied];
-  const { early, late, free } = timeSummary(all, week);
-  return (
-    <div className="plan-facts">
-      <div>
-        <span>排入课程</span>
-        <strong>
-          {plan.metrics.courseCount}
-          <small> 门</small>
-        </strong>
-      </div>
-      <div>
-        <span>总学分</span>
-        <strong>
-          {plan.metrics.credits}
-          <small> 学分</small>
-        </strong>
-      </div>
-      <div>
-        <span>早八</span>
-        <strong>
-          {early}
-          <small> 门</small>
-        </strong>
-      </div>
-      <div>
-        <span>晚课</span>
-        <strong>
-          {late}
-          <small> 门</small>
-        </strong>
-      </div>
-      <div>
-        <span>整天空闲</span>
-        <strong>
-          {free.length}
-          <small> 天</small>
-        </strong>
-      </div>
-    </div>
-  );
-}
-
-function PreferenceTrail({
-  plan,
-  rules,
-  catalogs,
-}: {
-  plan: View<Plan>;
-  rules: View<Rule[]>;
-  catalogs: View<Catalogs>;
-}) {
-  if (!plan.preferences?.length) return null;
-  return (
-    <div className="plan-preference-trail" aria-label="软规则比较结果">
-      <span className="plan-preference-title">排序依据</span>
-      {plan.preferences.slice(0, 6).map((preference, index) => {
-        const rule = rules.find((item) => item.id === preference.id);
-        const spec = catalogs.rules.find((item) => item.type === rule?.type);
-        return (
-          <span className="plan-preference-chip" key={preference.id}>
-            <b>{index + 1}</b>
-            {spec?.label || "偏好"}
-            <small>{preference.text}</small>
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
 function PlanPreview({
   plan,
   first,
@@ -285,7 +202,9 @@ function PlanPreview({
   week,
   rules,
   catalogs,
+  plans,
 }: {
+  plans: View<Plan[]>;
   plan: View<Plan>;
   first: View<Plan>;
   courses: View<PlanItem[]>;
@@ -295,7 +214,7 @@ function PlanPreview({
   catalogs: View<Catalogs>;
 }) {
   const [inspected, setInspected] = useState<View<PlanItem> | null>(null);
-  const [compare, setCompare] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const changed = new Set<string>();
   const removed = [];
   if (plan.index !== first.index) {
@@ -313,80 +232,66 @@ function PlanPreview({
   const changeCount = changed.size + removed.length;
   return (
     <div className="plan-preview">
-      <div className="plan-cockpit">
-        <PlanFacts plan={plan} occupied={occupied} week={week} />
-        <PreferenceTrail plan={plan} rules={rules} catalogs={catalogs} />
-      </div>
-      <div className="plan-quality">
-        <PlanNotes plan={plan} />
-        {plan.index !== first.index && (
-          <Button variant="outline" size="xs" aria-expanded={compare} onClick={() => setCompare(!compare)}>
-            与首选相比 · {changeCount ? `${changeCount} 门不同` : "课程相同"}
-            <ChevronRight className={compare ? "rotate-90" : ""} />
-          </Button>
+      <div className="plan-summary">
+        <span>
+          {plan.metrics.courseCount} 门 · {plan.metrics.credits} 学分
+        </span>
+        {occupied.length > 0 && <span>另有 {occupied.length} 门已占用</span>}
+        {changeCount > 0 && (
+          <Popover open={comparing} onOpenChange={setComparing}>
+            <PopoverTrigger render={<Button variant="ghost" size="xs" />}>
+              与方案 1 相比 · {changeCount} 门变化
+              <ChevronRight />
+            </PopoverTrigger>
+            <PopoverPopup align="start" className="max-w-[min(448px,90vw)]">
+              <PopoverTitle>与方案 1 的差异</PopoverTitle>
+              <div className="plan-changes">
+                {courses
+                  .filter((item) => changed.has(item.courseKey))
+                  .map((item) => (
+                    <Difference
+                      key={item.courseKey}
+                      item={item}
+                      old={first.items.find((other) => other.courseKey === item.courseKey)}
+                      onInspect={(entry) => {
+                        setComparing(false);
+                        setInspected(entry);
+                      }}
+                    />
+                  ))}
+                {removed.length > 0 && <span>未排入 {removed.join("、")}</span>}
+              </div>
+            </PopoverPopup>
+          </Popover>
+        )}
+        {plan.preferences?.length > 0 && (
+          <PreferenceComparison plan={plan} plans={plans} catalogs={catalogs} rules={rules} />
         )}
       </div>
-      {compare && (
-        <div className="plan-changes">
-          {courses
-            .filter((item) => changed.has(item.courseKey))
-            .map((item) => (
-              <Difference
-                key={item.courseKey}
-                item={item}
-                old={first.items.find((other) => other.courseKey === item.courseKey)}
-                onInspect={setInspected}
-              />
-            ))}
-          {removed.length > 0 && <span>未排入 {removed.join("、")}</span>}
-        </div>
-      )}
+      <PlanNotes plan={plan} />
       <div className={cx("plan-stage", week === null && "is-list")}>
         {week === null ? (
           <PlanCourses plan={plan} items={all} changed={changed} />
         ) : (
           <>
-            <div className="plan-calendar-panel">
-              <div className="plan-panel-heading">
-                <div>
-                  <strong>周课表</strong>
-                  <small>{week ? `第 ${week} 周` : "全学期"}</small>
-                </div>
-                <span>
-                  {all.length} 门课中 {all.length - flexible.length} 门有时段
-                </span>
-              </div>
-              <div className="plan-calendar">
-                <SlotGrid items={all} week={week} onInspect={setInspected} changed={changed} />
-              </div>
-              {flexible.length > 0 && (
-                <div className="plan-difference">
-                  <span>无固定时段</span>
-                  {flexible.map((item) => (
-                    <Button
-                      key={item.courseKey}
-                      variant="secondary"
-                      size="xs"
-                      onClick={() => setInspected(item)}
-                    >
-                      {item.courseName}
-                    </Button>
-                  ))}
-                </div>
-              )}
+            <div className="plan-calendar">
+              <SlotGrid items={all} week={week} onInspect={setInspected} changed={changed} />
             </div>
-            <aside className="plan-course-rail" aria-label="方案课程">
-              <div className="plan-panel-heading">
-                <div>
-                  <strong>课程清单</strong>
-                  <small>
-                    {courses.length} 门待排
-                    {courses.length < all.length ? `，${occupied.length} 门已占用` : ""}
-                  </small>
-                </div>
+            {flexible.length > 0 && (
+              <div className="plan-difference">
+                <span>无固定时段</span>
+                {flexible.map((item) => (
+                  <Button
+                    key={item.courseKey}
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setInspected(item)}
+                  >
+                    {item.courseName}
+                  </Button>
+                ))}
               </div>
-              <PlanCourses plan={plan} items={all} changed={changed} compact />
-            </aside>
+            )}
           </>
         )}
       </div>
@@ -441,16 +346,9 @@ export function PlansTab({ busy }: { busy: boolean }) {
       <section className="plan-view">
         <header className="plan-heading">
           <div className="plan-title">
-            <span>
-              {plan.index === 0 ? "推荐方案" : "备选方案"} · {plan.index + 1} / {meta.totalFamilies}
-            </span>
             <h2>方案 {plan.index + 1}</h2>
-            <p>{preferenceMeta(plan, plans[0], meta.rules.rules, catalogs)}</p>
           </div>
           <div className="schedule-actions">
-            {plan.preferences?.length > 0 && (
-              <PreferenceComparison plan={plan} plans={plans} catalogs={catalogs} rules={meta.rules.rules} />
-            )}
             {!list && <WeekSelect week={week} max={catalogs.maxWeek} onChange={setWeek} />}
             <Button size="sm" variant="outline" onClick={() => setList(!list)}>
               {list ? (
@@ -471,6 +369,7 @@ export function PlansTab({ busy }: { busy: boolean }) {
           key={meta.planId + ":" + plan.index + ":" + list}
           plan={plan}
           first={plans[0]}
+          plans={plans}
           courses={courses}
           occupied={occupied}
           week={list ? null : week}

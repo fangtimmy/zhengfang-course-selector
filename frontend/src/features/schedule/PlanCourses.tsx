@@ -4,7 +4,6 @@ import { CurrentMark } from "./ExistingCourses";
 import { ChevronRight, MapPin, Users } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../../components/ui/dialog";
-import { cx } from "../../shared/utils";
 
 import { useAppContext } from "../../app/app-context";
 import { state, isSelectedClass } from "../../app/state";
@@ -102,20 +101,18 @@ export function PlanCourses({
   plan,
   items,
   changed,
-  compact = false,
 }: {
   plan: View<Plan>;
   items: View<PlanItem[]>;
   changed: Set<string>;
-  compact?: boolean;
 }) {
   const [inspected, setInspected] = useState<View<PlanItem> | null>(null);
   return (
-    <div className={cx("plan-courses", compact && "is-compact")}>
+    <div className="plan-courses">
       {items.map((item) => (
         <Button
           variant="ghost"
-          className={cx("plan-course", compact && "is-compact")}
+          className="plan-course"
           key={item.courseKey}
           onClick={() => setInspected(item)}
         >
@@ -134,16 +131,14 @@ export function PlanCourses({
             </span>
             <small className="block truncate">{item.location || "地点待定"}</small>
           </span>
-          {!compact && (
-            <span className="text-right">
-              {item.credits} 学分
-              {!item.fixed && (
-                <small className="block">
-                  {item.alternateCount ? `备选 ${item.alternateCount} 班` : "无备选"}
-                </small>
-              )}
-            </span>
-          )}
+          <span className="text-right">
+            {item.credits} 学分
+            {!item.fixed && (
+              <small className="block">
+                {item.alternateCount ? `备选 ${item.alternateCount} 班` : "无备选"}
+              </small>
+            )}
+          </span>
           <ChevronRight className="text-muted-foreground" />
         </Button>
       ))}
