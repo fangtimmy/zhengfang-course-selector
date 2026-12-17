@@ -1,0 +1,210 @@
+import { parseCategories, parseSlots } from "../server/client/parse";
+import { expect, test } from "bun:test";
+import { JobQueue } from "../server/jobs";
+import { fixture } from "./school";
+
+const classes = "/classes?category_id=0&kch_id=M";
+const item = { categoryId: 0, kchId: "M" };
+const choose = { ...item, doJxbId: "D" };
+
+test("API docs and event snapshots are local after login", async () => {
+  using f = fixture();
+  const { app, baseUrl, run, requests } = f;
+  await run("/login", { baseUrl, studentNumber: "demo", password: "dummy" });
+  expect(requests).toHaveLength(4);
+  const stream = await f.api("/events");
+  const reader = stream.body!.getReader();
+  expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: snapshot");
+  await reader.cancel();
+  await Promise.all(
+    ["/bootstrap", "/timetable", "/schedule/state", "/categories", "/jobs", "/logs"].map((path) => run(path)),
+  );
+  expect(requests).toHaveLength(4);
+  const spec = await (await app.request("/openapi.json")).json();
+  expect(spec.paths["/choose"].post.responses["202"]).toBeTruthy();
+  expect((await app.request("/docs")).status).toBe(200);
+  expect(JSON.stringify(await run("/jobs"))).not.toContain("dummy");
+});
+
+test("concurrent reads, solver worker, reranking and export share session data", async () => {
+  using f = fixture();
+  const { run, requests } = f;
+  await f.login();
+  f.options.delay = 15;
+  const [a, b] = await Promise.all([run("/courses/search", item, true), run("/courses/search", item, true)]);
+  expect(a.id).toBe(b.id);
+  await run("/courses/search", item);
+  expect((await run("/jobs/" + a.id)).result.courses[0].kchId).toBe("M");
+  const [data] = await Promise.all([run(classes), run(classes), run(classes)]);
+  expect(data.classes[0].slots).toHaveLength(32);
+  await run("/schedule/candidates", { items: [item] });
+  await run("/schedule/load", {});
+  const plan = await run("/schedule/solve", {});
+  expect(plan.totalFamilies).toBe(2);
+  const page = await run("/schedule/plans?planId=" + plan.planId + "&offset=1");
+  expect(page.plans.length).toBe(1);
+  const rules = plan.rules;
+  rules.rules.push({ id: "extra", type: "free_days", enabled: true, params: { days: [1] } });
+  const updated = await run("/schedule/rules", { planId: plan.planId, rules });
+  expect(updated.ranking.totalFamilies).toBe(2);
+  expect((await run("/courses/export", {})).classCount).toBe(2);
+  expect(requests).toHaveLength(5);
+  await run(classes + "&refresh=1");
+  expect(requests).toHaveLength(6);
+  expect((await f.api("/schedule/plans?planId=" + updated.ranking.planId + "&offset=0")).status).toBe(409);
+});
+
+test("explicit refresh and cancellation also work for empty results", async () => {
+  using f = fixture();
+  await f.login();
+  f.options.empty = true;
+  await f.run("/courses/search", item);
+  await f.run(classes);
+  await f.run(classes);
+  expect(f.requests).toHaveLength(5);
+  const { state } = await f.run("/schedule/candidates", { items: [item] });
+  expect(state.candidates[0]).toMatchObject({ classesLoaded: true, classCount: 0 });
+  const plan = await f.run("/schedule/solve", {});
+  expect(plan.analysis.blockedCourses[0].detail).toBe("无可用教学班");
+  expect(f.requests).toHaveLength(5);
+  f.options.delay = 150;
+  const job = await f.run(classes + "&refresh=1", undefined, true);
+  expect(job.cancellable).toBe(true);
+  const path = "/jobs/" + job.id;
+  expect((await f.run("/timetable")).entries).toEqual([]);
+  await f.app.request("/api/v1" + path, { method: "DELETE" });
+  // Aborting the upstream fetch completes asynchronously after the DELETE response.
+  const deadline = performance.now() + 1000;
+  let task = await f.run(path);
+  while (task.status === "running" && performance.now() < deadline) {
+    await Bun.sleep(10);
+    task = await f.run(path);
+  }
+  expect(task.status).toBe("cancelled");
+});
+
+test("one submit and one sync, cached import, no refresh on rejection or retry on uncertainty", async () => {
+  using f = fixture();
+  const { run, requests, api, options } = f;
+  await f.login();
+  await run("/courses/search", item);
+  await run(classes);
+  options.delay = 10;
+  const [first, second] = await Promise.all([run("/choose", choose), run("/choose", choose)]);
+  expect(first.timetable.entries).toHaveLength(1);
+  expect(second.timetable).toEqual(first.timetable);
+  await run("/schedule/candidates", { fromTimetable: true });
+  expect(requests).toHaveLength(7);
+  await run("/withdraw", choose);
+  expect(requests).toHaveLength(9);
+  options.submit = "reject";
+  expect((await api("/choose", choose)).status).toBe(409);
+  expect(requests).toHaveLength(10);
+  options.submit = "unknown";
+  expect((await (await api("/choose", choose)).json()).code).toBe("outcome_unknown");
+  expect((await run("/timetable")).stale).toBe(true);
+  expect((await api("/choose", choose)).status).toBe(409);
+  expect(requests).toHaveLength(11);
+  await run("/timetable?refresh=1");
+  options.submit = "ok";
+  options.tableFailure = true;
+  expect((await run("/choose", choose)).timetable.stale).toBe(true);
+  expect(requests).toHaveLength(14);
+});
+
+test("bulk work yields to a non-cancellable submission between requests", async () => {
+  const queue = new JobQueue(() => {});
+  const gate = Promise.withResolvers<void>();
+  const seen: string[] = [];
+  const bulk = queue.enqueue(
+    "bulk",
+    "批量读取",
+    async (p) => {
+      seen.push("read");
+      await gate.promise;
+      await p.checkpoint();
+      seen.push("resume");
+    },
+    "bulk",
+  );
+  const normal = queue.enqueue("other", "读取", async () => {
+    seen.push("other");
+  });
+  const submit = queue.enqueue(
+    "submit",
+    "提交",
+    async () => {
+      expect(() => queue.cancel(submit.task.id)).toThrow();
+      seen.push("submit");
+    },
+    "enrollment",
+  );
+  expect(normal.task.position).toBe(2);
+  gate.resolve();
+  await Promise.all([bulk.done, submit.done, normal.done]);
+  expect(seen).toEqual(["read", "submit", "resume", "other"]);
+});
+
+test("category tabs, single-category fallback and alternating weeks", () => {
+  const tabs = parseCategories(
+    "<a data-toggle='tab' role='tab' onclick=\"queryCourse(this,'2','a','2026','m','3')\">任选课程</a>",
+  );
+  expect(tabs.items[0]).toMatchObject({
+    id: 0,
+    name: "任选课程",
+    kklxdm: "2",
+    xkkzId: "a",
+    zyhId: "m",
+    order: "3",
+  });
+  expect(
+    parseCategories('<input id="first_kklxdm" value="2"><input id="first_kklxmc" value="任选课程">').items[0]
+      .name,
+  ).toBe("任选课程");
+  expect(parseSlots("星期三第1-2节{1-4周(双)}")).toEqual([
+    [2, 3, 1],
+    [2, 3, 2],
+    [4, 3, 1],
+    [4, 3, 2],
+  ]);
+});
+
+test("academic tree loads nodes on demand and reuses them until account change", async () => {
+  using f = fixture();
+  await f.login();
+  expect((await f.run("/academic-status")).nodes[0].name).toBe("必修课程");
+  expect(f.requests).toHaveLength(4);
+  const courses = await f.run("/academic-node-courses?node_id=X");
+  expect(courses[0]).toMatchObject({ kchId: "M", name: "高等数学", statusType: "passed" });
+  await f.run("/academic-status?tree_only=0");
+  expect(f.requests).toHaveLength(5);
+  const previous = f.session.id;
+  await f.login();
+  expect(f.session.id).not.toBe(previous);
+  expect((await f.api("/academic-node-courses?node_id=X")).status).toBe(400);
+});
+
+test("schedule honors hard time restrictions without making an enrollment request", async () => {
+  using f = fixture();
+  await f.login();
+  await f.run("/courses/search", item);
+  await f.run("/schedule/candidates", { items: [item] });
+  await f.run("/schedule/load", {});
+  const { rules } = await f.run("/schedule/state");
+  rules.rules.push({
+    id: "block",
+    type: "avoid_slots",
+    enabled: true,
+    params: {
+      weeks: "all",
+      cells: [
+        [1, 1],
+        [3, 3],
+      ],
+    },
+  });
+  const plan = await f.run("/schedule/solve", { rules });
+  expect(plan.totalFamilies).toBe(0);
+  expect(plan.analysis.blockedCourses).toHaveLength(1);
+  expect(f.requests).toHaveLength(5);
+});
