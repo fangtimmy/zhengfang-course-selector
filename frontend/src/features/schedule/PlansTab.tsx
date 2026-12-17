@@ -1,20 +1,11 @@
 import type { View, Plan, PlanItem, Ranking, Schedule, Rule, Catalogs } from "../../app/types";
 import { useState } from "react";
 import { useSnapshot } from "valtio";
-import {
-  CalendarDays,
-  CalendarX2,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  List,
-  SlidersHorizontal,
-  Wand2,
-} from "lucide-react";
+import { CalendarDays, CalendarX2, Check, ChevronRight, List, SlidersHorizontal, Wand2 } from "lucide-react";
 import { useAppContext } from "../../app/app-context";
 import { state } from "../../app/state";
 import { Button } from "../../components/ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../components/ui/select";
+import { WeekSelect } from "../../components/WeekSelect";
 import { Spinner } from "../../components/ui/spinner";
 import { cx } from "../../shared/utils";
 import { entryStatus } from "./ExistingCourses";
@@ -168,52 +159,6 @@ function PlanStrip({
         )}
       </div>
     </aside>
-  );
-}
-
-function WeekSelect({
-  week,
-  max,
-  onChange,
-}: {
-  week: number;
-  max: number;
-  onChange: (week: number) => void;
-}) {
-  return (
-    <div className="flex items-center gap-1">
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label="上一周"
-        disabled={!week}
-        onClick={() => onChange(week - 1)}
-      >
-        <ChevronLeft />
-      </Button>
-      <Select value={week} onValueChange={(value) => onChange(value ?? 0)}>
-        <SelectTrigger size="sm" className="w-auto min-w-24" aria-label="查看周次">
-          <SelectValue>{(value) => (value ? `第 ${value} 周` : "全学期")}</SelectValue>
-        </SelectTrigger>
-        <SelectPopup>
-          <SelectItem value={0}>全学期</SelectItem>
-          {Array.from({ length: max }, (_, i) => (
-            <SelectItem key={i} value={i + 1}>
-              第 {i + 1} 周
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label="下一周"
-        disabled={week >= max}
-        onClick={() => onChange(week + 1)}
-      >
-        <ChevronRight />
-      </Button>
-    </div>
   );
 }
 

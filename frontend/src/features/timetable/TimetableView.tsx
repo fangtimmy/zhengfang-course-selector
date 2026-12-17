@@ -3,25 +3,17 @@ import { useEffect, useMemo } from "react";
 import { useSnapshot } from "valtio";
 import { useAppContext } from "../../app/app-context";
 import { state } from "../../app/state";
-import { maxJieci, maxWeek, weekdayNames, DETAIL_HEIGHT_KEY } from "../../shared/constants";
+import { WeekGrid, type Meeting } from "../../components/WeekGrid";
+import { maxWeek, weekdayNames, DETAIL_HEIGHT_KEY } from "../../shared/constants";
 import { formatWeekRanges, clamp } from "../../shared/utils";
 import { cx } from "../../shared/utils";
 import { Button } from "../../components/ui/button";
+import { WeekSelect } from "../../components/WeekSelect";
 import { Badge } from "../../components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "../../components/ui/table";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuCheckboxItem } from "../../components/ui/menu";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
-import {
-  CalendarX,
-  ChevronLeft,
-  ChevronRight,
-  CircleMinus,
-  Ellipsis,
-  Eye,
-  RefreshCw,
-  SlidersHorizontal,
-  Wrench,
-} from "lucide-react";
+import { CalendarX, CircleMinus, Ellipsis, Eye, RefreshCw, SlidersHorizontal, Wrench } from "lucide-react";
 
 type CellItem = {
   jxbId: string;
@@ -32,44 +24,12 @@ type CellItem = {
   weeks: number[];
   time: string;
 };
-const days = [1, 2, 3, 4, 5, 6, 7];
-const jieciRows = Array.from({ length: maxJieci }, (_, i) => i + 1);
-
-function _cellItemKey(entry: View<Entry>, display: AppState["timetableDisplay"]) {
+function cellItemKey(entry: View<Entry>, display: AppState["timetableDisplay"]) {
   const parts = [entry.name];
   if (display.location) parts.push(entry.location || "");
   if (display.teacher) parts.push(entry.teacherName || "");
   if (display.credit) parts.push(entry.creditText || "");
   return parts.join("|");
-}
-
-function _collectWeeks(entry: View<Entry>, day: number, jieci: number) {
-  const weeks = [];
-  for (const [week, slotDay, slotJieci] of entry.slots || []) {
-    if (slotDay === day && slotJieci === jieci) weeks.push(week);
-  }
-  return weeks.sort((a, b) => a - b);
-}
-
-function cellData(app: App, day: number, jieci: number, display: AppState["timetableDisplay"]) {
-  const currentWeek = new Map<string, CellItem>();
-  const otherWeek = new Map<string, CellItem>();
-  for (const { week, entry } of app.timetable.entriesForCell(day, jieci)) {
-    const weeks = _collectWeeks(entry, day, jieci);
-    const key = _cellItemKey(entry, display);
-    const item = {
-      jxbId: entry.jxbId,
-      name: entry.name,
-      location: entry.location || "",
-      credit: entry.creditText || "",
-      teacher: entry.teacherName || "",
-      weeks,
-      time: entry.sksj || "",
-    };
-    const map = week === state.displayWeek ? currentWeek : otherWeek;
-    if (!map.has(key)) map.set(key, item);
-  }
-  return { currentWeek: [...currentWeek.values()], otherWeek: [...otherWeek.values()] };
 }
 
 function selectedCourseCount(snap: View<AppState>) {
@@ -240,12 +200,35 @@ function TimetableDetail() {
   );
 }
 
-function TimetableCell({ day, jieci }: { day: number; jieci: number }) {
+function TimetableCell({
+  day,
+  period: jieci,
+  meetings,
+  otherWeek,
+}: {
+  day: number;
+  period: number;
+  meetings: Meeting<View<Entry>>[];
+  otherWeek: boolean;
+}) {
   const app = useAppContext();
   const snap = useSnapshot(state);
   void snap.timetableVersion;
   const display = snap.timetableDisplay;
-  const data = cellData(app, day, jieci, display);
+  const byName = new Map<string, CellItem>();
+  for (const { item, weeks } of meetings) {
+    const key = cellItemKey(item, display);
+    if (!byName.has(key))
+      byName.set(key, {
+        jxbId: item.jxbId,
+        name: item.name,
+        location: item.location,
+        credit: item.creditText,
+        teacher: item.teacherName,
+        weeks: [...weeks].sort((a, b) => a - b),
+        time: item.sksj,
+      });
+  }
   const active = snap.selectedCell && snap.selectedCell.day === day && snap.selectedCell.jieci === jieci;
 
   function selectCell() {
@@ -278,19 +261,17 @@ function TimetableCell({ day, jieci }: { day: number; jieci: number }) {
     );
   }
 
-  const hasContent = !!(data.currentWeek.length || data.otherWeek.length);
-  const showItems = data.currentWeek.length ? data.currentWeek : data.otherWeek.slice(0, 2);
-
+  const items = [...byName.values()];
   return (
-    <td className={cx({ "active-cell": Boolean(active) })}>
-      <button type="button" className="timetable-cell-button" onClick={selectCell}>
-        {hasContent && (
-          <div className={cx({ "timetable-cell-dim opacity-45": !data.currentWeek.length })}>
-            {showItems.map(renderItem)}
-          </div>
-        )}
-      </button>
-    </td>
+    <button
+      type="button"
+      className={cx("timetable-cell-button", otherWeek && "timetable-cell-dim")}
+      aria-label={weekdayNames[day - 1] + "第" + jieci + "节 " + items.map((item) => item.name).join("、")}
+      aria-pressed={!!active}
+      onClick={selectCell}
+    >
+      {(otherWeek ? items.slice(0, 2) : items).map(renderItem)}
+    </button>
   );
 }
 
@@ -437,70 +418,15 @@ export function TimetableView() {
             </MenuPopup>
           </Menu>
         </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            id="week-prev"
-            onClick={() => {
-              state.displayWeek = Math.max(1, state.displayWeek - 1);
-              app.timetable.renderTimetable();
-            }}
-          >
-            <ChevronLeft aria-hidden="true" />
-            上一周
-          </Button>
-          <Popover>
-            <PopoverTrigger render={<Button variant="outline" size="sm" />}>
-              第 {snap.displayWeek}/{maxWeek} 周
-            </PopoverTrigger>
-            <PopoverPopup align="start">
-              <PopoverTitle>每周课程数</PopoverTitle>
-              <table className="mt-2 w-full text-xs">
-                <thead>
-                  <tr className="text-muted-foreground">
-                    <th className="text-left pr-4 pb-1 font-medium">周次</th>
-                    <th className="text-right pb-1 font-medium">课程数</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {weekCounts.map(({ week, count }) => (
-                    <tr
-                      key={week}
-                      className={
-                        week === snap.displayWeek ? "font-semibold text-foreground" : "text-muted-foreground"
-                      }
-                    >
-                      <td className="pr-4 py-0.5">
-                        {week === snap.displayWeek ? (
-                          <span className="inline-flex items-center gap-1">
-                            <Badge>{week}</Badge>
-                            <span className="sr-only">当前周</span>
-                          </span>
-                        ) : (
-                          week
-                        )}
-                      </td>
-                      <td className="text-right py-0.5">{count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </PopoverPopup>
-          </Popover>
-          <Button
-            variant="outline"
-            size="sm"
-            id="week-next"
-            onClick={() => {
-              state.displayWeek = Math.min(maxWeek, state.displayWeek + 1);
-              app.timetable.renderTimetable();
-            }}
-          >
-            下一周
-            <ChevronRight aria-hidden="true" />
-          </Button>
-        </div>
+        <WeekSelect
+          week={snap.displayWeek}
+          max={maxWeek}
+          counts={weekCounts}
+          onChange={(week) => {
+            state.displayWeek = week;
+            app.timetable.renderTimetable();
+          }}
+        />
         <div className="flex items-center gap-1 ml-auto">
           <Popover>
             <PopoverTrigger render={<Button variant="outline" size="sm" />}>
@@ -538,26 +464,12 @@ export function TimetableView() {
         </div>
       </div>
       <div className="timetable-wrap">
-        <table id="timetable-table">
-          <thead>
-            <tr>
-              <th className="w-[36px] min-w-[32px] max-w-[40px]">节次</th>
-              {weekdayNames.map((name) => (
-                <th key={name}>{name}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {jieciRows.map((jieci) => (
-              <tr key={jieci}>
-                <th className="w-[36px] min-w-[32px] max-w-[40px] text-center">{jieci}</th>
-                {days.map((day) => (
-                  <TimetableCell key={day} day={day} jieci={jieci} />
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <WeekGrid
+          items={snap.timetable.entries}
+          week={snap.displayWeek}
+          showOtherWeeks
+          renderCell={(cell) => <TimetableCell {...cell} />}
+        />
       </div>
       <div
         id="detail-splitter"

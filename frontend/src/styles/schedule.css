@@ -112,8 +112,7 @@
 
 .rule-section,
 .candidate-table,
-.plan-courses,
-.plan-week {
+.plan-courses {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--card);
@@ -647,11 +646,7 @@
   overflow: auto;
 }
 
-.plan-calendar .plan-week {
-  min-height: max(576px, calc(100dvh - 385px));
-  border: 0;
-  border-radius: 0;
-}
+
 
 .plan-course-rail .plan-courses.is-compact {
   flex: 1;
@@ -693,29 +688,11 @@
 }
 .schedule-view .plan-difference [data-slot=button] { white-space: normal; height: auto; padding-block: 3px; font-size: 11px; }
 
-.plan-week {
-  position: relative;
-  display: grid;
-  grid-template-columns: 30px repeat(7, minmax(0, 1fr));
-  grid-template-rows: 34px repeat(13, minmax(38px, 1fr));
-  min-width: 545px;
-  min-height: clamp(528px, calc(100dvh - 310px), 850px);
-  font-size: 12px;
-}
-
-.week-period { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
-.week-period > span { border-top: 1px solid var(--border); }
-.week-period > span + span { border-left: 1px solid var(--border); }
-.week-period > span:nth-last-child(-n+2) { background: color-mix(in srgb, var(--foreground) 2%, transparent); }
-.week-period:is(:nth-child(13), :nth-child(19)) > span { border-top-color: color-mix(in srgb, var(--foreground) 19%, transparent); }
-.week-label, .week-axis { display: grid; place-items: center; font-weight: 500; color: var(--subtle); }
-.week-label { background: var(--accent); }
 .week-block {
-  min-width: 0;
   display: grid;
+  height: 100%;
   gap: 2px;
   padding: 2px;
-  z-index: 1;
 }
 
 [data-color="0"] { --course: var(--color-sky-300); }
@@ -776,7 +753,7 @@
     overflow: auto;
   }
   .plan-course-rail { min-height: 170px; }
-  .plan-calendar .plan-week { min-height: 540px; }
+
 }
 
 @container workspace (max-width: 650px) {

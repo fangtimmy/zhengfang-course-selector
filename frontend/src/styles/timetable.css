@@ -3,36 +3,39 @@
   border-bottom: 1px solid var(--vscode-border-subtle);
 }
 
-#timetable-table {
+.week-grid {
   width: 100%;
-  border-collapse: collapse;
+  height: 100%;
+  min-width: 554px;
   table-layout: fixed;
-  background: var(--vscode-panel-bg);
-}
-
-#timetable-table th,
-#timetable-table td {
-  border: 1px solid var(--vscode-border-subtle);
-  vertical-align: top;
+  border-spacing: 0;
+  border-collapse: separate;
+  background: var(--card);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
-#timetable-table th {
-  padding: 4px 5px;
+.week-grid th {
+  color: var(--muted-foreground);
+  background: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+.week-grid thead th {
   position: sticky;
   top: 0;
-  z-index: 1;
-  background: var(--vscode-side-bg);
-  color: var(--vscode-fg-muted);
-  font-weight: 500;
+  z-index: 2;
+  height: 32px;
 }
-
-#timetable-table td {
-  min-width: 82px;
-  height: 52px;
-  padding: 0;
-  line-height: 1.35;
+.week-grid th:first-child { width: 36px; }
+.week-grid td, .week-grid th {
+  border-inline-end: 1px solid var(--border);
+  border-block-end: 1px solid var(--border);
 }
+.week-grid td { height: 36px; padding: 0; }
+.week-grid td[data-day='6'], .week-grid td[data-day='7'] { background: color-mix(in srgb, var(--muted) 35%, transparent); }
+.week-grid tbody tr:is(:nth-child(5),:nth-child(11)) > * { border-top: 1px solid var(--border); }
 
 .timetable-cell-button {
   display: flex;
@@ -54,19 +57,12 @@
   cursor: pointer;
 }
 
-.timetable-cell-dim,
-.timetable-cell-dim .timetable-cell-location {
-  color: var(--vscode-fg-muted);
-}
-
-#timetable-table td:hover {
-  background: var(--vscode-hover-alpha);
-}
-
-#timetable-table td.active-cell {
-  outline: 1px solid var(--vscode-focus-border);
+.timetable-cell-dim { opacity: .48; }
+.timetable-cell-button:hover { background: var(--accent); }
+.timetable-cell-button[aria-pressed=true] {
+  outline: 1px solid var(--ring);
   outline-offset: -1px;
-  background: color-mix(in srgb, var(--vscode-focus-border) 22%, transparent);
+  background: color-mix(in srgb, var(--ring) 16%, transparent);
 }
 
 .detail-panel {

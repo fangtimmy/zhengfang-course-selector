@@ -1,0 +1,101 @@
+import { useMemo, type ReactNode } from "react";
+import { weekdayNames, maxJieci } from "../shared/constants";
+
+type Scheduled = { slots: readonly (readonly [number, number, number])[] };
+export type Meeting<T> = { item: T; weeks: number[] };
+type Cell<T> = { day: number; period: number; span: number; meetings: Meeting<T>[]; otherWeek: boolean };
+
+function buildRows<T extends Scheduled>(
+  items: readonly T[],
+  week: number,
+  showOtherWeeks: boolean,
+  merge: boolean,
+) {
+  const rows = Array.from({ length: maxJieci }, (_, period) =>
+    weekdayNames.map((_, day): Cell<T> => ({
+      day: day + 1,
+      period: period + 1,
+      span: 1,
+      meetings: [],
+      otherWeek: false,
+    })),
+  );
+  for (const item of items) {
+    for (const [w, d, p] of item.slots) {
+      const cell = rows[p - 1]?.[d - 1];
+      if (!cell) continue;
+      const previous = cell.meetings.at(-1);
+      if (previous?.item === item) previous.weeks.push(w);
+      else cell.meetings.push({ item, weeks: [w] });
+    }
+  }
+  for (const day of weekdayNames.keys()) {
+    let previous: Cell<T> | undefined;
+    for (const row of rows) {
+      const cell = row[day];
+      const current = week ? cell.meetings.filter((entry) => entry.weeks.includes(week)) : cell.meetings;
+      cell.otherWeek = showOtherWeeks && !current.length && !!cell.meetings.length;
+      if (!cell.otherWeek) cell.meetings = current;
+      if (
+        merge &&
+        previous &&
+        cell.meetings.length &&
+        previous.meetings.length === cell.meetings.length &&
+        previous.otherWeek === cell.otherWeek &&
+        cell.meetings.every((entry, i) => entry.item === previous?.meetings[i].item)
+      ) {
+        previous.span++;
+        cell.span = 0;
+      } else previous = cell;
+    }
+  }
+  return rows;
+}
+
+export function WeekGrid<T extends Scheduled>({
+  items,
+  week,
+  showOtherWeeks = false,
+  merge = false,
+  renderCell,
+}: {
+  items: readonly T[];
+  week: number;
+  showOtherWeeks?: boolean;
+  merge?: boolean;
+  renderCell: (cell: Cell<T>) => ReactNode;
+}) {
+  const rows = useMemo(
+    () => buildRows(items, week, showOtherWeeks, merge),
+    [items, week, showOtherWeeks, merge],
+  );
+  return (
+    <table className="week-grid" aria-label={week ? `第 ${week} 周课表` : "全学期课表"}>
+      <thead>
+        <tr>
+          <th scope="col">节次</th>
+          {weekdayNames.map((day) => (
+            <th key={day} scope="col">
+              {day}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, i) => (
+          <tr key={i}>
+            <th scope="row">{i + 1}</th>
+            {row.map(
+              (cell) =>
+                cell.span > 0 && (
+                  <td key={cell.day} rowSpan={cell.span} data-day={cell.day}>
+                    {renderCell(cell)}
+                  </td>
+                ),
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
