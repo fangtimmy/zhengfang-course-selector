@@ -1,19 +1,17 @@
-"use client";;
+"use client";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cn } from "@/lib/utils";
 
-export function Card(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function Card({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn(
       "relative flex flex-col rounded-2xl border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-      className
+      className,
     ),
     "data-slot": "card",
   };
@@ -25,17 +23,15 @@ export function Card(
   });
 }
 
-export function CardFrame(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardFrame({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn(
       "relative flex flex-col rounded-2xl border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 [--clip-bottom:-1rem] [--clip-top:-1rem] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:bg-muted/72 before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=table-container]:overflow-hidden *:data-[slot=card]:-m-px *:data-[slot=table-container]:-m-px *:data-[slot=table-container]:w-[calc(100%+2px)] *:not-first:data-[slot=card]:rounded-t-xl *:not-last:data-[slot=card]:rounded-b-xl *:data-[slot=card]:bg-clip-padding *:data-[slot=card]:shadow-none *:data-[slot=card]:before:hidden *:not-first:data-[slot=card]:before:rounded-t-[calc(var(--radius-xl)-1px)] *:not-last:data-[slot=card]:before:rounded-b-[calc(var(--radius-xl)-1px)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] *:data-[slot=card]:[clip-path:inset(var(--clip-top)_1px_var(--clip-bottom)_1px_round_calc(var(--radius-2xl)-1px))] *:data-[slot=card]:last:[--clip-bottom:1px] *:data-[slot=card]:first:[--clip-top:1px]",
-      className
+      className,
     ),
     "data-slot": "card-frame",
   };
@@ -47,17 +43,15 @@ export function CardFrame(
   });
 }
 
-export function CardFrameHeader(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardFrameHeader({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn(
       "relative flex grid auto-rows-min grid-rows-[auto_auto] flex-col items-start gap-x-4 px-6 py-4 has-data-[slot=card-frame-action]:grid-cols-[1fr_auto]",
-      className
+      className,
     ),
     "data-slot": "card-frame-header",
   };
@@ -69,13 +63,11 @@ export function CardFrameHeader(
   });
 }
 
-export function CardFrameTitle(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardFrameTitle({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn("self-center font-semibold text-sm", className),
     "data-slot": "card-frame-title",
@@ -88,13 +80,11 @@ export function CardFrameTitle(
   });
 }
 
-export function CardFrameDescription(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardFrameDescription({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn("self-center text-muted-foreground text-sm", className),
     "data-slot": "card-frame-description",
@@ -107,17 +97,15 @@ export function CardFrameDescription(
   });
 }
 
-export function CardFrameAction(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardFrameAction({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn(
       "col-start-2 nth-3:row-span-2 nth-3:row-start-1 inline-flex self-center justify-self-end",
-      className
+      className,
     ),
     "data-slot": "card-frame-action",
   };
@@ -129,13 +117,11 @@ export function CardFrameAction(
   });
 }
 
-export function CardFrameFooter(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardFrameFooter({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn("px-6 py-4", className),
     "data-slot": "card-frame-footer",
@@ -148,17 +134,15 @@ export function CardFrameFooter(
   });
 }
 
-export function CardHeader(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardHeader({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn(
       "grid auto-rows-min grid-rows-[auto_auto] items-start gap-1.5 p-6 in-[[data-slot=card]:has(>[data-slot=card-panel])]:pb-4 has-data-[slot=card-action]:grid-cols-[1fr_auto]",
-      className
+      className,
     ),
     "data-slot": "card-header",
   };
@@ -170,13 +154,11 @@ export function CardHeader(
   });
 }
 
-export function CardTitle(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardTitle({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn("font-semibold text-lg leading-none", className),
     "data-slot": "card-title",
@@ -189,13 +171,11 @@ export function CardTitle(
   });
 }
 
-export function CardDescription(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardDescription({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn("text-muted-foreground text-sm", className),
     "data-slot": "card-description",
@@ -208,18 +188,13 @@ export function CardDescription(
   });
 }
 
-export function CardAction(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardAction({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
-    className: cn(
-      "col-start-2 row-span-2 row-start-1 inline-flex self-start justify-self-end",
-      className
-    ),
+    className: cn("col-start-2 row-span-2 row-start-1 inline-flex self-start justify-self-end", className),
     "data-slot": "card-action",
   };
 
@@ -230,17 +205,15 @@ export function CardAction(
   });
 }
 
-export function CardPanel(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardPanel({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
     className: cn(
       "flex-1 p-6 in-[[data-slot=card]:has(>[data-slot=card-header]:not(.border-b))]:pt-0 in-[[data-slot=card]:has(>[data-slot=card-footer]:not(.border-t))]:pb-0",
-      className
+      className,
     ),
     "data-slot": "card-panel",
   };
@@ -252,18 +225,13 @@ export function CardPanel(
   });
 }
 
-export function CardFooter(
-  {
-    className,
-    render,
-    ...props
-  }
-) {
+export function CardFooter({
+  className,
+  render,
+  ...props
+}: React.ComponentProps<"div"> & { render?: React.ReactElement }) {
   const defaultProps = {
-    className: cn(
-      "flex items-center p-6 in-[[data-slot=card]:has(>[data-slot=card-panel])]:pt-4",
-      className
-    ),
+    className: cn("flex items-center p-6 in-[[data-slot=card]:has(>[data-slot=card-panel])]:pt-4", className),
     "data-slot": "card-footer",
   };
 
