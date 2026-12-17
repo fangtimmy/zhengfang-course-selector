@@ -1,11 +1,12 @@
+import { rmSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { createApp } from "../server/index";
 import { createApi } from "../server/api";
 import { Session } from "../server/session";
 
-export function fixture() {
+export function fixture(legacy?: { student_number: string; password: string }) {
   const requests: string[] = [];
-  const options = { delay: 0, submit: "ok", empty: false, tableFailure: false };
+  const options = { delay: 0, submit: "ok", empty: false, tableFailure: false, expired: false };
   const course = { kch_id: "M", kcmc: "高等数学", xf: "2.0", jxb_id: "A", yxzrs: "2" };
   const section = {
     ...course,
@@ -16,7 +17,7 @@ export function fixture() {
     jxdd: "教学楼 101",
     kklxmc: "主修课程",
   };
-  let selected = false;
+  const selected = new Set<string>();
   const school = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -29,10 +30,16 @@ export function fixture() {
           const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ format: "jwk" });
           return Response.json({ modulus: key.n, exponent: key.e });
         }
-        case "login_slogin":
-          return new Response(null, { status: 302, headers: { "Set-Cookie": "sid=mock; Path=/" } });
+        case "login_slogin": {
+          const name = new URLSearchParams(await request.text()).get("yhm");
+          return new Response(null, {
+            status: 302,
+            headers: { "Set-Cookie": "sid=mock-" + name + "; Path=/" },
+          });
+        }
       }
-      if (!request.headers.get("cookie")?.includes("sid=mock")) return new Response("login", { status: 401 });
+      const cookie = request.headers.get("cookie");
+      if (options.expired || !cookie?.includes("sid=mock")) return new Response("login", { status: 401 });
       switch (action) {
         case "index_cxYhxxIndex":
           return new Response('<div class="media-heading">测试</div>');
@@ -49,7 +56,7 @@ export function fixture() {
         case "zzxkyzb_cxZzxkYzbChoosedDisplay":
           return options.tableFailure
             ? new Response("busy", { status: 503 })
-            : Response.json(selected ? [section] : []);
+            : Response.json(selected.has(cookie) ? [section] : []);
         case "zzxkyzb_cxZzxkYzbPartDisplay":
           return Response.json({ tmpList: [course] });
         case "zzxkyzbjk_cxJxbWithKchZzxkYzb":
@@ -68,7 +75,8 @@ export function fixture() {
             return new Response("invalid", { status: 400 });
           if (options.submit === "reject") return Response.json({ flag: "0", msg: "余量不足" });
           if (options.submit === "unknown") return new Response("busy", { status: 503 });
-          selected = action.includes("xkBc");
+          if (action.includes("xkBc")) selected.add(cookie);
+          else selected.delete(cookie);
           return Response.json({ flag: "1" });
         }
         default:
@@ -76,7 +84,12 @@ export function fixture() {
       }
     },
   });
-  const session = new Session("/tmp/jwxt-test-" + crypto.randomUUID());
+  const credentialsFile = "/tmp/jwxt-test-" + crypto.randomUUID();
+  if (legacy)
+    writeFileSync(credentialsFile, JSON.stringify({ ...legacy, baseUrl: school.url.origin }), {
+      mode: 0o600,
+    });
+  const session = new Session(credentialsFile);
   const app = createApp(createApi(session));
   const baseUrl = school.url.origin;
   const api = (path: string, body?: object, asyncMode = false) =>
@@ -96,6 +109,7 @@ export function fixture() {
     requests,
     options,
     session,
+    credentialsFile,
     app,
     api,
     run,
@@ -104,6 +118,7 @@ export function fixture() {
     [Symbol.dispose]() {
       session.reset();
       school.stop(true);
+      rmSync(credentialsFile, { force: true });
     },
   };
 }

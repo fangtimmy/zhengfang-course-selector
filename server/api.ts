@@ -91,6 +91,13 @@ export function createApi(session = new Session()) {
       tags: [path.split("/")[1]],
       parameters: [
         ...parameters,
+        {
+          in: "header",
+          name: "X-Session-Id",
+          required: false,
+          description: "与 /bootstrap 的 sessionId 一致，防止切换账号后使用旧页面提交",
+          schema: { type: "string" },
+        },
         ...(queued
           ? [{ in: "header", name: "Prefer", schema: { type: "string", enum: ["respond-async"] } }]
           : []),
@@ -100,6 +107,7 @@ export function createApi(session = new Session()) {
     };
     paths[path] = { ...paths[path], [method]: operation };
     const handler = async (c: Context) => {
+      const expectedSession = c.req.header("X-Session-Id") ?? session.id;
       let raw: unknown = { ...c.req.query(), ...c.req.param() };
       if (body) {
         const text = await c.req.text();
@@ -109,6 +117,8 @@ export function createApi(session = new Session()) {
           throw new ApiError("请提交有效的 JSON");
         }
       }
+      if (expectedSession !== session.id)
+        throw new ApiError("当前账号已切换，请重新获取会话", "session_changed", 409);
       const parsed = schema.safeParse(raw);
       if (!parsed.success)
         throw new ApiError(parsed.error.issues.map((e) => e.path.join(".") + " " + e.message).join("，"));
@@ -181,11 +191,19 @@ export function createApi(session = new Session()) {
       studentNumber: z.string().optional(),
       password: z.string().optional(),
       useSaved: z.boolean().optional(),
+      accountId: id.optional(),
       saveCredentials: z.boolean().optional(),
     }),
     (d, p) => session.login(p, d),
   );
   post("/login/cookie", "Cookie 登录", login.extend({ cookies: id }), (d, p) => session.login(p, d));
+  get("/accounts", "读取已登录与已保存的账号", empty, () => session.accounts(), "local");
+  post("/accounts/switch", "切换到已登录账号", z.object({ accountId: id }), (d) =>
+    session.switchAccount(d.accountId),
+  );
+  post("/accounts/forget", "删除保存的密码，保留已有登录", z.object({ accountId: id }), (d) =>
+    session.forget(d.accountId),
+  );
   post("/logout", "退出当前会话", empty, () => {
     session.reset();
     return { ok: true };
@@ -230,7 +248,7 @@ export function createApi(session = new Session()) {
   );
   paths["/events"] = {
     get: {
-      summary: "实时进度，连接时发送 snapshot，增量事件 job、log、session 和 timetable",
+      summary: "实时进度，连接时发送 snapshot，增量事件 job、log、session、accounts、invalidate 和 timetable",
       responses: {
         200: { description: "SSE", content: { "text/event-stream": { schema: { type: "string" } } } },
       },
@@ -395,7 +413,7 @@ export function createApi(session = new Session()) {
       title: "正方教务 API",
       version: "2.0.0",
       description:
-        "会话保存在本地进程中。登录后按大类查询课程，再加载教学班。选课使用该班的 doJxbId，退课使用课表返回的 doJxbId。读取按会话缓存，refresh=1 可更新。发送 Prefer: respond-async 获取任务 ID，通过 /events 和 /jobs/{id} 读取进度和结果。提交结果未知时请先刷新课表。",
+        "多个账号可同时登录，所有操作使用当前账号。通过 /accounts/switch 切换，建议携带 X-Session-Id 以防止误用其他账号。登录后按大类查询课程，再加载教学班。选课使用该班的 doJxbId，退课使用课表返回的 doJxbId。读取按会话缓存，refresh=1 可更新。发送 Prefer: respond-async 获取任务 ID，通过 /events 和 /jobs/{id} 读取进度和结果。提交结果未知时请先刷新课表。",
     },
     servers: [{ url: "/api/v1" }],
     paths,

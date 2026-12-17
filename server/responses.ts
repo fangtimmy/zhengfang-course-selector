@@ -62,7 +62,28 @@ const timetable = z.object({
   stale: z.boolean().describe("为 true 时先用 refresh=1 刷新课表，再继续选退课"),
 });
 const categories = z.object({ items: z.array(category) });
-const login = z.object({ ok: z.boolean(), studentNumber: text, categories, tree: categories, timetable });
+const accounts = z.object({
+  sessionId: text,
+  activeAccountId: text.nullable(),
+  accounts: z.array(
+    z.object({
+      id: text,
+      studentNumber: text,
+      baseUrl: text.nullable(),
+      saved: z.boolean(),
+      loggedIn: z.boolean(),
+    }),
+  ),
+});
+const login = z.object({
+  ok: z.boolean(),
+  accountId: text,
+  sessionId: text,
+  studentNumber: text,
+  categories,
+  tree: categories,
+  timetable,
+});
 const mutation = z.object({ ok: z.boolean(), message: text, timetable });
 const plan = z.looseObject({
   index: integer,
@@ -99,7 +120,11 @@ export const responses: Record<string, z.ZodType> = {
   "/logs/clear": ok,
   "/login": login,
   "/login/cookie": login,
+  "/accounts": accounts,
+  "/accounts/switch": accounts,
+  "/accounts/forget": accounts,
   "/bootstrap": z.looseObject({
+    ...accounts.shape,
     authenticated: z.boolean(),
     baseUrl: text,
     sessionExpired: z.boolean(),

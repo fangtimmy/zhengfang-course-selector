@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { Accounts } from "./accounts";
 import { Transport } from "./client/http";
 import { Courses } from "./client/courses";
 import { Academic } from "./client/academic";
@@ -7,12 +7,8 @@ import { Events } from "./events";
 import { ApiError, JobQueue, type Progress } from "./jobs";
 import { addresses } from "./client/metadata";
 
-interface Credentials {
-  student_number: string;
-  password: string;
-  baseUrl?: string;
-}
 interface Login {
+  accountId?: string;
   baseUrl: string;
   studentNumber?: string;
   password?: string;
@@ -22,6 +18,7 @@ interface Login {
   disableSslVerify?: boolean;
 }
 interface Account {
+  id: string;
   student: string;
   courses: Courses;
   academic: Academic;
@@ -36,28 +33,48 @@ export class Session {
     return this.current?.courses.table;
   }
   private current?: Account;
+  private readonly sessions = new Map<string, Account>();
+  private readonly profiles: Accounts;
   private expired = false;
-  baseUrl = addresses[0].url;
+  baseUrl: string;
   insecure = true;
-  constructor(private credentialsFile = ".jwxt_credentials.json") {}
+  constructor(credentialsFile = ".jwxt_credentials.json") {
+    this.profiles = new Accounts(credentialsFile);
+    this.baseUrl = this.profiles.lastBaseUrl;
+  }
   get account() {
     if (!this.current) throw new ApiError("请先登录", "session_expired", 401);
     return this.current;
   }
-  private async saved() {
-    try {
-      const credentials: Credentials = JSON.parse(await readFile(this.credentialsFile, "utf8"));
-      if (credentials.student_number && credentials.password) return credentials;
-    } catch {
-      return undefined;
+  accounts() {
+    const accounts = this.profiles.saved.map(({ id, student_number, baseUrl }) => ({
+      id,
+      studentNumber: student_number,
+      baseUrl: baseUrl ?? this.sessions.get(id)?.courses.http.baseUrl ?? null,
+      saved: true,
+      loggedIn: this.sessions.has(id),
+    }));
+    for (const { id, student, courses } of this.sessions.values()) {
+      if (!accounts.some((row) => row.id === id))
+        accounts.push({
+          id,
+          studentNumber: student,
+          baseUrl: courses.http.baseUrl,
+          saved: false,
+          loggedIn: true,
+        });
     }
+    return { accounts, activeAccountId: this.current?.id ?? null, sessionId: this.id };
   }
-  async bootstrap() {
-    const saved = await this.saved();
+  bootstrap() {
+    const saved =
+      this.profiles.saved.find((a) => a.id === this.current?.id) ??
+      this.profiles.saved.find((a) => a.baseUrl === this.baseUrl) ??
+      this.profiles.saved[0];
     const studentNumber = saved?.student_number || "";
     const courses = this.current?.courses;
     return {
-      sessionId: this.id,
+      ...this.accounts(),
       studentNumber: this.current?.student,
       addressChoices: addresses,
       savedCredentials: {
@@ -74,24 +91,46 @@ export class Session {
       timetable: courses?.table || null,
     };
   }
-  reset(expired = false) {
-    this.current?.schedule.invalidate();
-    this.current = undefined;
+  private activate(account?: Account, expired = false) {
+    this.current = account;
+    if (account) {
+      this.baseUrl = account.courses.http.baseUrl;
+      this.insecure = account.courses.http.insecure;
+    }
     this.expired = expired;
     this.queue.reset();
     this.events.logs = [];
     this.id = crypto.randomUUID();
     this.events.emit("session", { expired, sessionId: this.id });
   }
+  reset(expired = false) {
+    if (this.current) {
+      this.current.schedule.invalidate();
+      this.sessions.delete(this.current.id);
+    }
+    this.activate(undefined, expired);
+  }
+  switchAccount(id: string) {
+    const account = this.sessions.get(id);
+    if (!account) throw new ApiError("账号未登录，请重新登录", "account_offline", 409);
+    if (account !== this.current) {
+      this.profiles.remember(account.courses.http.baseUrl);
+      this.activate(account);
+    }
+    return this.accounts();
+  }
+  forget(id: string) {
+    this.profiles.forget(id);
+    const result = this.accounts();
+    this.events.emit("accounts", result);
+    return result;
+  }
   async login(p: Progress, data: Login) {
-    const saved = data.useSaved ? await this.saved() : undefined;
     const baseUrl = data.baseUrl.replace(/\/+$/, "");
-    if (
-      data.useSaved &&
-      (!saved || (saved.baseUrl ? saved.baseUrl !== baseUrl : !addresses.some((a) => a.url === baseUrl)))
-    )
-      throw new ApiError("请为此教务地址输入账号密码");
-    let student = saved?.student_number || data.studentNumber || "";
+    const saved = data.useSaved
+      ? this.profiles.forLogin(baseUrl, data.accountId, data.studentNumber?.trim())
+      : undefined;
+    let student = saved?.student_number || data.studentNumber?.trim() || "";
     const password = saved?.password || data.password || "";
     const http = new Transport(baseUrl, data.disableSslVerify ?? this.insecure, this.events);
     p.report("正在验证登录", 0, 3);
@@ -106,22 +145,30 @@ export class Session {
     p.report("正在获取个人课表", 2, 3);
     const timetable = await courses.refreshTable(p.signal);
     p.signal.throwIfAborted();
-    if (data.saveCredentials && !data.useSaved && !data.cookies)
-      await writeFile(this.credentialsFile, JSON.stringify({ student_number: student, password, baseUrl }), {
-        mode: 0o600,
-      });
-    this.reset();
-    this.baseUrl = baseUrl;
-    this.insecure = http.insecure;
-    this.current = {
+    student ||= courses.fields.xh_id || courses.fields.xh || "";
+    const previous = [...this.sessions.values()].find(
+      (a) => student && a.student === student && a.courses.http.baseUrl === baseUrl,
+    );
+    const id = saved?.id || this.profiles.find(student, baseUrl)?.id || previous?.id || crypto.randomUUID();
+    const remember = !!saved || (data.saveCredentials && !data.cookies);
+    this.profiles.remember(
+      baseUrl,
+      remember ? { id, student_number: student, password, baseUrl } : undefined,
+    );
+    const account = {
+      id,
       student,
       courses,
       academic: new Academic(http, student),
       schedule: new Workspace(courses),
     };
+    this.sessions.get(id)?.schedule.invalidate();
+    this.sessions.set(id, account);
+    this.activate(account);
     return {
       ok: true,
       sessionId: this.id,
+      accountId: id,
       studentNumber: student,
       categories,
       tree: courses.tree(),
