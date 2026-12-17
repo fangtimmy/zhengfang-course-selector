@@ -28,6 +28,7 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
+import { Spinner } from "../../components/ui/spinner";
 import { Badge } from "../../components/ui/badge";
 import { Menu, MenuTrigger, MenuPopup, MenuItem } from "../../components/ui/menu";
 
@@ -38,7 +39,7 @@ function TreeRow({
   expandable,
   expanded,
   onClick,
-  onKeyDown,
+  refreshing,
   children,
 }: {
   level: number;
@@ -47,7 +48,7 @@ function TreeRow({
   expandable?: boolean;
   expanded?: boolean;
   onClick?: (event: React.MouseEvent | React.KeyboardEvent) => void;
-  onKeyDown?: React.KeyboardEventHandler;
+  refreshing?: boolean;
   children: React.ReactNode;
 }) {
   const labelColor = selected
@@ -66,28 +67,26 @@ function TreeRow({
         `level-${level}`,
         selected && "selected",
         muted && "muted",
-        "group flex items-center min-h-[26px] gap-1 py-px px-2 border border-transparent text-foreground hover:bg-accent",
+        "group text-foreground hover:bg-accent",
       )}
       role="treeitem"
       tabIndex={0}
       onClick={onClick}
-      onKeyDown={
-        onKeyDown ||
-        ((e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onClick?.(e);
-          }
-        })
-      }
+      aria-expanded={expandable ? expanded : undefined}
+      aria-level={level + 1}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        onClick?.(e);
+      }}
     >
-      {expandable ? (
-        <Button variant="ghost" size="icon-xs">
-          {expanded ? <ChevronDown /> : <ChevronRight />}
-        </Button>
-      ) : (
-        <span className="" />
-      )}
+      <span className="tree-indicator">
+        {refreshing ? (
+          <Spinner className="size-3.5" aria-label="刷新中" />
+        ) : (
+          expandable && (expanded ? <ChevronDown /> : <ChevronRight />)
+        )}
+      </span>
       <div
         className={cx(
           "tree-label flex-1 min-w-0 whitespace-pre-wrap break-words text-[13px] leading-[1.45]",
@@ -96,6 +95,47 @@ function TreeRow({
       >
         {children}
       </div>
+    </div>
+  );
+}
+
+function TreeStatus({
+  label,
+  loading = false,
+  count = 1,
+  onRetry,
+}: {
+  label: string;
+  loading?: boolean;
+  count?: number;
+  onRetry?: () => void;
+}) {
+  return (
+    <div role="status" className="tree-status text-[13px] leading-[1.45] text-muted-foreground">
+      <div className="tree-row">
+        <span className="tree-indicator" />
+        <div className="tree-row-grid">
+          {loading ? <Spinner aria-hidden="true" className="size-3.5" /> : <span />}
+          <div className="flex items-center gap-2">
+            <span>{label}</span>
+            {onRetry && (
+              <Button size="xs" variant="ghost" onClick={onRetry}>
+                重试
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+      {loading &&
+        Array.from({ length: Math.min(8, count) - 1 }, (_, i) => (
+          <div className="tree-row" key={i} aria-hidden="true">
+            <span />
+            <div className="tree-row-grid">
+              <span />
+              <span className="h-2 w-1/3 rounded bg-muted" />
+            </div>
+          </div>
+        ))}
     </div>
   );
 }
@@ -201,7 +241,9 @@ function CourseSummary({ category, course }: { category: Category; course: Entit
         <Cell className="tree-table-credit text-foreground">
           {course.creditText ? `${course.creditText}学分` : "-"}
         </Cell>
-        <Cell className="tree-table-count text-muted-foreground">{course.classCount}教学班</Cell>
+        <Cell className="tree-table-count text-muted-foreground">
+          {course.classesLoaded ? course.classIds?.length : course.classCount} 教学班
+        </Cell>
       </div>
       <RowMoreMenu>
         <MenuItem onClick={() => app.timetable.openCourseModal(category.id, course)}>
@@ -290,38 +332,38 @@ function ClassRows({ category, course }: { category: Category; course: Entity })
   void snap.treeVersion;
   const tab = app.tree.activeCourseTab();
   const courseKey = `${category.id}:${course.kchId}`;
-  const classItems = app.tree.classBucket(category.id, course.kchId) || [];
+  const classItems = app.tree.classBucket(category.id, course.kchId);
   const query = tab?.localFilter || "";
-  let renderItems = classItems;
-  if (normalizedSearchQuery(state, query)) {
-    renderItems = classItems.filter(
-      (item) =>
-        classMatchesSearch(state, item, query) ||
-        textMatchesSearch(state, query, course.courseName, course.kchId),
-    );
-  }
-  const loading = app.tree.loadingCourses(tab)?.has(courseKey);
-
-  if (loading) return <div className="text-muted-foreground text-xs py-0.5 pl-2">加载教学班中...</div>;
-  if (!classItems.length)
-    return <div className="text-muted-foreground text-xs py-0.5 pl-2">展开后加载教学班</div>;
-  if (!classItems.length) return <div className="text-muted-foreground text-xs py-0.5 pl-2">无教学班</div>;
-  if (!renderItems.length)
-    return <div className="text-muted-foreground text-xs py-0.5 pl-2">无匹配教学班</div>;
-
+  const loading = app.tree.loadingCourses(tab).has(courseKey);
+  const filter =
+    normalizedSearchQuery(state, query) && !textMatchesSearch(state, query, course.courseName, course.kchId);
+  const items = filter ? classItems?.filter((item) => classMatchesSearch(state, item, query)) : classItems;
   return (
-    <div className="ml-5 pl-1 border-l-2 border-border/50">
-      {renderItems.map((item) => (
-        <TreeRow
-          key={`${item.classKey || item.jxbId}`}
-          level={2}
-          selected={isSelectedClass(item)}
-          muted={classMuted(course, item)}
-          onClick={() => app.timetable.openClassModal(category.id, course, item)}
-        >
-          <ClassSummary category={category} course={course} item={item} />
-        </TreeRow>
-      ))}
+    <div className="tree-children" role="group" aria-busy={loading}>
+      {!items ? (
+        loading ? (
+          <TreeStatus loading label="加载教学班中…" count={course.classCount} />
+        ) : (
+          <TreeStatus
+            label="教学班未加载"
+            onRetry={() => app.tree.loadCourseClasses(category.id, course.kchId).catch(app.showError)}
+          />
+        )
+      ) : !items.length ? (
+        <TreeStatus label={classItems?.length ? "无匹配教学班" : "暂无教学班"} />
+      ) : (
+        items.map((item) => (
+          <TreeRow
+            key={`${item.classKey || item.jxbId}`}
+            level={2}
+            selected={isSelectedClass(item)}
+            muted={classMuted(course, item)}
+            onClick={() => app.timetable.openClassModal(category.id, course, item)}
+          >
+            <ClassSummary category={category} course={course} item={item} />
+          </TreeRow>
+        ))
+      )}
     </div>
   );
 }
@@ -338,6 +380,7 @@ function CourseRows({ category, course }: { category: Category; course: Entity }
     <>
       <TreeRow
         level={1}
+        refreshing={course.classesLoaded && app.tree.loadingCourses(tab).has(courseKey)}
         selected={isSelectedCourse(course)}
         muted={courseMuted(category.id, course)}
         expandable
@@ -383,6 +426,7 @@ function CategoryRows({
     <>
       <TreeRow
         level={0}
+        refreshing={bucket.loaded && loading}
         muted={categoryMuted}
         expandable
         expanded={expanded}
@@ -404,36 +448,35 @@ function CategoryRows({
         </RowChrome>
       </TreeRow>
       {expanded && (
-        <div className="tree-children">
-          {!bucket?.loaded && loading ? (
-            <div className="tree-placeholder py-[5px] px-2 pl-6 text-muted-foreground text-xs">
-              加载课程中...
-            </div>
-          ) : !bucket?.loaded ? (
-            <div className="tree-placeholder py-[5px] px-2 pl-6 text-muted-foreground text-xs">
-              展开后加载课程
-            </div>
+        <div className="tree-children" role="group" aria-busy={loading}>
+          {!bucket.loaded ? (
+            loading ? (
+              <TreeStatus loading label="加载课程中…" />
+            ) : (
+              <TreeStatus
+                label="课程未加载"
+                onRetry={() => app.tree.loadSearchCategoryCourses(tab, category.id, 1).catch(app.showError)}
+              />
+            )
           ) : (
             <>
+              {!renderCourses.length && <TreeStatus label={courses.length ? "无匹配课程" : "暂无课程"} />}
               {renderCourses.map((course) => (
                 <CourseRows key={course.kchId} category={category} course={course} />
               ))}
-              {loading && (
-                <div className="tree-placeholder py-[5px] px-2 pl-6 text-muted-foreground text-xs">
-                  加载更多课程中...
-                </div>
-              )}
-              {!loading && bucket?.hasMore && (
+              {bucket.hasMore && (
                 <Button
                   variant="ghost"
                   size="sm"
+                  loading={loading}
+                  className="tree-more"
                   onClick={() => {
                     app.tree
                       .loadSearchCategoryCourses(tab, category.id, bucket.nextPage)
                       .catch(app.showError);
                   }}
                 >
-                  加载更多...
+                  加载更多
                 </Button>
               )}
             </>
@@ -449,7 +492,6 @@ export function TreeView() {
   const snap = useSnapshot(state);
   void snap.treeVersion;
   const treeRef = useRef<HTMLDivElement>(null);
-  const prevTabId = useRef(snap.activeCourseTabId);
 
   useEffect(() => {
     const container = treeRef.current;
@@ -459,7 +501,6 @@ export function TreeView() {
     requestAnimationFrame(() => {
       container.scrollTop = newTab.scrollTop || 0;
     });
-    prevTabId.current = snap.activeCourseTabId;
   }, [snap.activeCourseTabId]);
 
   const shouldRenderCourse = (categoryId: number, course: Entity) => {
@@ -469,6 +510,8 @@ export function TreeView() {
   return (
     <div
       id="course-tree"
+      role="tree"
+      aria-label="课程"
       ref={treeRef}
       className="tree-view flex-1 py-1 pb-2 bg-background"
       data-tree-version={snap.treeVersion}

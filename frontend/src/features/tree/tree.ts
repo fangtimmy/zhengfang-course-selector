@@ -602,6 +602,10 @@ export function createTreeFeature({ state, getApp }: Feature) {
       });
       if (filters !== tab.appliedFilters) return;
       if (refresh) {
+        delete tab.results[categoryId];
+        for (const key of tab.expandedCourses) {
+          if (key.startsWith(`${categoryId}:`)) tab.expandedCourses.delete(key);
+        }
         for (const { kchId } of data.courses) {
           const course = courseStore(categoryId)[kchId];
           if (course) {
@@ -694,10 +698,6 @@ export function createTreeFeature({ state, getApp }: Feature) {
 
   async function refreshCategoryCourses(categoryId: number) {
     const tab = activeCourseTab();
-    tab.results[categoryId] = { courseIds: [], hasMore: false, nextPage: 1, loaded: false, loadedPages: [] };
-    tab.expandedCourses.forEach((key) => {
-      if (String(key).startsWith(`${categoryId}:`)) tab.expandedCourses.delete(key);
-    });
     await loadSearchCategoryCourses(tab, categoryId, 1, true);
   }
 

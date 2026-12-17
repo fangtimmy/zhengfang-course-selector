@@ -67,6 +67,28 @@
   background: var(--vscode-panel-bg);
 }
 
+.tree-view {
+  --tree-indent: 24px;
+  --tree-row-height: 28px;
+  scrollbar-gutter: stable;
+}
+
+.tree-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 4px;
+  min-height: var(--tree-row-height);
+  padding-inline: 8px;
+  border: 1px solid transparent;
+}
+
+.tree-indicator { display: grid; place-items: center; }
+.tree-indicator svg { width: 14px; height: 14px; }
+.tree-more { margin-inline-start: calc(2 * var(--tree-indent)); }
+.tree-row[role='treeitem'] { cursor: pointer; }
+.tree-row[role='treeitem']:focus-visible { outline: 1px solid var(--ring); outline-offset: -2px; }
+
 .tree-row.selected {
   background: color-mix(in srgb, var(--vscode-success) 12%, transparent);
   border-color: transparent;
@@ -109,8 +131,8 @@
 
 .tree-children {
   position: relative;
-  margin-left: 20px;
-  padding-left: 5px;
+  margin-inline-start: calc(var(--tree-indent) - 4px);
+  padding-inline-start: 4px;
 }
 
 .tree-children::before {
@@ -119,8 +141,8 @@
   top: 0;
   bottom: 3px;
   left: 0;
-  width: 2px;
-  background: var(--vscode-hover-alpha);
+  width: 1px;
+  background: var(--border);
 }
 
 @media (max-width: 960px) {
