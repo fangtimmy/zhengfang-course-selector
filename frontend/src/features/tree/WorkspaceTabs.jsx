@@ -9,6 +9,7 @@ import { TimetableView } from "../timetable/TimetableView.jsx";
 import { AcademicStatusView, activeAcademicFilterCount } from "../academic/AcademicView.jsx";
 import { academicFilterNatures, academicFilterTerms } from "../academic/filters.js";
 import { QueryFilterDialog } from "./QueryFilterDialog.jsx";
+import { ScheduleView } from "../schedule/ScheduleView.jsx";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuCheckboxItem } from "../../components/ui/menu";
 import { Tabs, TabsList, TabsTab, TabsPanel } from "../../components/ui/tabs";
@@ -305,6 +306,10 @@ export function WorkspaceTabs() {
           </Menu>
         </div>
         <AcademicStatusView />
+      </TabsPanel>
+
+      <TabsPanel value="schedule" className="flex flex-col overflow-hidden">
+        <ScheduleView />
       </TabsPanel>
     </>
   );

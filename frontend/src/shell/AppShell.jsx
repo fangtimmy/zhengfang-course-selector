@@ -7,7 +7,7 @@ import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem, SelectGrou
 import { Tabs, TabsList, TabsTab } from "../components/ui/tabs";
 import { WorkspaceTabs } from "../features/tree/WorkspaceTabs.jsx";
 import { RightPane } from "./RightPane.jsx";
-import { FolderTree, CalendarDays, GraduationCap, Gauge, PanelRightClose, PanelRightOpen, Repeat } from "lucide-react";
+import { FolderTree, CalendarDays, GraduationCap, Gauge, PanelRightClose, PanelRightOpen, Repeat, Wand2 } from "lucide-react";
 
 export function AppShell() {
   const app = useAppContext();
@@ -42,6 +42,7 @@ export function AppShell() {
                 <TabsTab value="tree"><FolderTree className="size-4" />课程树</TabsTab>
                 <TabsTab value="timetable"><CalendarDays className="size-4" />当前课表</TabsTab>
                 <TabsTab value="academic"><GraduationCap className="size-4" />学业情况</TabsTab>
+                <TabsTab value="schedule"><Wand2 className="size-4" />自动排课</TabsTab>
               </TabsList>
               <div className="workspace-controls flex items-center gap-1 py-[3px] px-1.5 max-lg:flex-wrap">
                 <Select id="workspace-base-url" aria-label="教务地址" value={snap.auth.baseUrl} onValueChange={runAddressAction}>

@@ -137,6 +137,9 @@ class RequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/grab/tasks":
                 self._write_json(SERVICE.list_grab_tasks())
                 return
+            if parsed.path == "/api/schedule/state":
+                self._write_json(SERVICE.schedule_state())
+                return
             self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:
             self._write_api_error(exc)
@@ -185,6 +188,30 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/grab/tasks/start":
                 self._write_json(SERVICE.start_grab_task(payload))
+                return
+            if parsed.path == "/api/schedule/candidates":
+                self._write_json(SERVICE.add_schedule_candidates(payload))
+                return
+            if parsed.path == "/api/schedule/candidates/remove":
+                self._write_json(SERVICE.remove_schedule_candidates(payload))
+                return
+            if parsed.path == "/api/schedule/candidates/update":
+                self._write_json(SERVICE.update_schedule_candidate(payload))
+                return
+            if parsed.path == "/api/schedule/candidates/clear":
+                self._write_json(SERVICE.clear_schedule_candidates())
+                return
+            if parsed.path == "/api/schedule/load":
+                self._write_json(SERVICE.load_schedule_classes(payload))
+                return
+            if parsed.path == "/api/schedule/rules":
+                self._write_json(SERVICE.update_schedule_rules(payload))
+                return
+            if parsed.path == "/api/schedule/solve":
+                self._write_json(SERVICE.solve_schedule(payload))
+                return
+            if parsed.path == "/api/schedule/execute":
+                self._write_json(SERVICE.execute_schedule(payload))
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
         except Exception as exc:

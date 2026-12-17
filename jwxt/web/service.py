@@ -9,9 +9,10 @@ from urllib.request import Request, urlopen
 
 from jwxt import core
 from jwxt.web.grab import GrabTaskMixin
+from jwxt.web.schedule import ScheduleMixin
 
 
-class JWXTWebService(GrabTaskMixin):
+class JWXTWebService(GrabTaskMixin, ScheduleMixin):
     def __init__(self):
         self.mod = core
         self.lock = threading.RLock()
@@ -743,10 +744,13 @@ class JWXTWebService(GrabTaskMixin):
             )
             self.class_cache[(category_id, kch_id)] = final_data
             course_name = course_info_list[0].get("kcmc", kch_id)
+            credit_text = self.mod.get_course_credit_text(course_info_list)
             return {
                 "categoryId": category_id,
                 "kchId": kch_id,
                 "courseName": course_name,
+                "creditText": credit_text,
+                "creditValue": self._to_float_or_none(credit_text),
                 "classes": [
                     self._normalize_class(index, course_name, clz, detail)
                     for index, (clz, detail) in enumerate(final_data, start=1)
@@ -865,6 +869,7 @@ class JWXTWebService(GrabTaskMixin):
                 entries.append(
                     {
                         "name": course_name,
+                        "categoryId": self._resolve_category_for_course(kch_id),
                         "kchId": kch_id,
                         "jxbId": jxb_id,
                         "doJxbId": do_jxb_id,
@@ -1111,6 +1116,11 @@ class JWXTWebService(GrabTaskMixin):
             "jxbId": str(clz.get("jxb_id") or detail.get("jxb_id") or ""),
             "doJxbId": str(clz.get("do_jxb_id") or detail.get("do_jxb_id") or ""),
             "classNo": str(class_no),
+            "creditText": self.mod.format_credit_text(
+                self.mod.first_non_empty(
+                    clz.get("xf"), detail.get("xf"), clz.get("jxbxf"), detail.get("jxbxf")
+                )
+            ),
             "teacherName": teacher_name,
             "teacherTitle": teacher_title,
             "teacherJghId": teacher_jgh_id,

@@ -8,6 +8,7 @@ import { createLogsFeature } from "../features/logs/logs.js";
 import { createGrabFeature } from "../features/grab/grab.js";
 import { createAuthFeature } from "../features/auth/auth.js";
 import { createTreeFeature } from "../features/tree/tree.js";
+import { createScheduleFeature } from "../features/schedule/schedule.js";
 
 export function createApp() {
   const app = {
@@ -30,6 +31,7 @@ export function createApp() {
   app.logs = createLogsFeature({ state });
   app.grab = createGrabFeature({ state, getApp });
   app.auth = createAuthFeature({ state, getApp });
+  app.schedule = createScheduleFeature({ state, getApp });
   app.tree = createTreeFeature({ state, getApp, helpers: app.stateHelpers });
 
   app.start = async () => {

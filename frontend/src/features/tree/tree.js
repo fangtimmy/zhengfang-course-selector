@@ -634,6 +634,7 @@ export function createTreeFeature({ state, getApp, helpers }) {
     const app = getApp();
     state.activeTab = tab;
     if (tab === "academic" && !state.academicStatus && !state.academicLoading) app.academic.refreshAcademicStatus(false).catch(app.showError);
+    if (tab === "schedule" && !state.schedule.loaded && !state.schedule.loading) app.schedule.loadState().catch(app.showError);
   }
 
   async function refreshCategories(force = false) {
