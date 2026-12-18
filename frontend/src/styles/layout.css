@@ -26,8 +26,8 @@
   container: workspace / inline-size;
 }
 
-@container workspace (max-width: 810px) {
-  .workspace-header {
+@container workspace (max-width: 920px) {
+  .workspace-header:not([data-home]) {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -50,6 +50,10 @@
   .workspace-controls [data-slot="select-trigger"] {
     min-width: 0;
   }
+}
+
+@container workspace (max-width: 560px) {
+  .workspace-header[data-home] { grid-template-columns: minmax(0, 1fr); }
 }
 
 .splitter::before {

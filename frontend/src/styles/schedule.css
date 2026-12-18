@@ -451,47 +451,6 @@
 }
 .schedule-view .plan-difference [data-slot=button] { white-space: normal; height: auto; padding-block: 3px; font-size: 11px; }
 
-.week-block {
-  display: grid;
-  height: 100%;
-  gap: 2px;
-  padding: 2px;
-}
-
-[data-color="0"] { --course: var(--color-sky-300); }
-[data-color="1"] { --course: var(--color-teal-300); }
-[data-color="2"] { --course: var(--color-violet-300); }
-[data-color="3"] { --course: var(--color-amber-300); }
-[data-color="4"] { --course: var(--color-rose-300); }
-[data-color="5"] { --course: var(--color-lime-300); }
-[data-color="6"] { --course: var(--color-fuchsia-300); }
-[data-color="7"] { --course: var(--color-indigo-300); }
-[data-color="fixed"] { --course: var(--color-neutral-400); }
-
-.schedule-view .week-course {
-  height: 100%;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-  padding: 3px 4px;
-  border-radius: 6px;
-  color: var(--course);
-  background: color-mix(in srgb, var(--course) 14%, var(--card));
-  white-space: normal;
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.week-course span {
-  overflow: hidden;
-  text-wrap: balance;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-.week-course small { opacity: 0.83; font-weight: 400; font-size: 11px; overflow: hidden; white-space: nowrap; max-width: 100%; text-overflow: ellipsis; }
-.schedule-view .week-course:hover { background: color-mix(in srgb, var(--course) 24%, var(--card)); }
 .schedule-view .week-course.is-different { border-color: var(--course); }
 .schedule-view .plan-course {
   display: grid;

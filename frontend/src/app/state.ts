@@ -18,6 +18,7 @@ import type {
   LogEntry,
   Course,
 } from "./types";
+import { createQueryState } from "../features/query/query";
 import { proxy } from "valtio";
 
 const initialState = () => ({
@@ -92,6 +93,7 @@ const initialState = () => ({
   enrolling: false,
   timetableVersion: 0,
   activeTab: "home",
+  query: createQueryState(),
   enrollment: { loading: false, error: "" },
   schedule: {
     loaded: false,

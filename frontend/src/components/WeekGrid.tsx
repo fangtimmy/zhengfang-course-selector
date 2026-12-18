@@ -10,8 +10,9 @@ function buildRows<T extends Scheduled>(
   week: number,
   showOtherWeeks: boolean,
   merge: boolean,
+  periods: number,
 ) {
-  const rows = Array.from({ length: maxJieci }, (_, period) =>
+  const rows = Array.from({ length: periods }, (_, period) =>
     weekdayNames.map((_, day): Cell<T> => ({
       day: day + 1,
       period: period + 1,
@@ -57,17 +58,19 @@ export function WeekGrid<T extends Scheduled>({
   week,
   showOtherWeeks = false,
   merge = false,
+  periods = maxJieci,
   renderCell,
 }: {
   items: readonly T[];
   week: number;
   showOtherWeeks?: boolean;
   merge?: boolean;
+  periods?: number;
   renderCell: (cell: Cell<T>) => ReactNode;
 }) {
   const rows = useMemo(
-    () => buildRows(items, week, showOtherWeeks, merge),
-    [items, week, showOtherWeeks, merge],
+    () => buildRows(items, week, showOtherWeeks, merge, periods),
+    [items, week, showOtherWeeks, merge, periods],
   );
   return (
     <table className="week-grid" aria-label={week ? `第 ${week} 周课表` : "全学期课表"}>

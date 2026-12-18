@@ -6,11 +6,13 @@ import { state } from "../app/state";
 import { Button } from "../components/ui/button";
 import { AccountMenu } from "../features/auth/Accounts";
 import { Tabs, TabsList, TabsTab } from "../components/ui/tabs";
+import { TimetableQuery } from "../features/query/TimetableQuery";
 import { WorkspaceTabs } from "../features/tree/WorkspaceTabs";
 import { RightPane } from "./RightPane";
 import {
   FolderTree,
   LayoutGrid,
+  CalendarSearch,
   RefreshCw,
   CalendarDays,
   GraduationCap,
@@ -20,6 +22,7 @@ import {
 } from "lucide-react";
 
 const pages = [
+  { id: "query", label: "课表查询", icon: CalendarSearch },
   { id: "academic", label: "学业情况", icon: GraduationCap },
   { id: "tree", label: "课程树", icon: FolderTree },
   { id: "timetable", label: "已选课表", icon: CalendarDays },
@@ -32,12 +35,16 @@ function Workspace() {
   if (activeTab === "home")
     return (
       <div className="flex flex-1 items-center justify-center overflow-auto p-4">
-        <nav aria-label="教务功能" className="grid w-full max-w-md grid-cols-2 gap-2">
+        <nav aria-label="教务功能" className="grid w-full max-w-lg grid-cols-6 gap-2">
           {pages.map(({ id, label, icon: Icon }) => (
             <Button
               key={id}
               variant="outline"
-              className="h-14 justify-start gap-3 px-4"
+              className={
+                id === "academic" || id === "query"
+                  ? "col-span-3 min-h-16 gap-3"
+                  : "col-span-2 min-h-12 gap-2"
+              }
               onClick={() => app.switchTab(id)}
             >
               <Icon className="text-muted-foreground" />
@@ -47,6 +54,7 @@ function Workspace() {
         </nav>
       </div>
     );
+  if (activeTab === "query") return <TimetableQuery key={state.bootstrap?.sessionId} />;
   if (activeTab !== "academic" && (enrollment.loading || enrollment.error))
     return (
       <div
@@ -74,7 +82,10 @@ export function AppShell() {
       <div className="main-layout h-dvh overflow-hidden">
         <main className="left-pane min-h-0 overflow-hidden flex flex-col h-full gap-0 p-0 bg-card border-r border-border">
           <Tabs className="flex-1 min-h-0" value={snap.activeTab} onValueChange={app.switchTab}>
-            <div className="workspace-header grid grid-cols-[minmax(0,1fr)_auto] items-stretch min-h-[35px] bg-muted border-b border-border">
+            <div
+              data-home={snap.activeTab === "home" || undefined}
+              className="workspace-header grid grid-cols-[minmax(0,1fr)_auto] items-stretch min-h-[35px] bg-muted border-b border-border"
+            >
               <TabsList variant="underline" className="p-0" aria-label="教务功能">
                 <TabsTab value="home" aria-label="工作台" title="工作台">
                   <LayoutGrid />
