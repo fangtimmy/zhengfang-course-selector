@@ -72,7 +72,7 @@ const initialState = () => ({
     courseName: true,
     location: true,
     credit: false,
-    teacher: false,
+    teacher: true,
     weeks: false,
     time: false,
   },
