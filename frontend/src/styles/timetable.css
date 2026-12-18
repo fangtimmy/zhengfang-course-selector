@@ -84,15 +84,9 @@
   padding: 2px;
 }
 
-[data-color="0"] { --course: var(--color-sky-300); }
-[data-color="1"] { --course: var(--color-teal-300); }
-[data-color="2"] { --course: var(--color-violet-300); }
-[data-color="3"] { --course: var(--color-amber-300); }
-[data-color="4"] { --course: var(--color-rose-300); }
-[data-color="5"] { --course: var(--color-lime-300); }
-[data-color="6"] { --course: var(--color-fuchsia-300); }
-[data-color="7"] { --course: var(--color-indigo-300); }
-[data-color="fixed"] { --course: var(--color-neutral-400); }
+.week-course, .course-dot {
+  --course: oklch(81% 0.095 var(--course-hue));
+}
 
 .week-grid .week-course {
   display: flex;
@@ -107,7 +101,7 @@
   padding: 3px 4px;
   border-radius: 6px;
   color: var(--course);
-  background: color-mix(in srgb, var(--course) 14%, var(--card));
+  background: oklch(31% 0.044 var(--course-hue));
   white-space: normal;
   font-size: 12px;
   line-height: 1.4;
@@ -122,4 +116,4 @@
   -webkit-box-orient: vertical;
 }
 .week-course small { opacity: 0.83; font-weight: 400; font-size: 11px; overflow: hidden; white-space: nowrap; max-width: 100%; text-overflow: ellipsis; }
-.week-grid .week-course:hover { background: color-mix(in srgb, var(--course) 24%, var(--card)); }
+.week-grid .week-course:hover { background: oklch(37% 0.055 var(--course-hue)); }

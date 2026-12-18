@@ -23,7 +23,7 @@ export type PlanItem = Omit<
   Plan["items"][number],
   "categoryId" | "credits" | "alternates" | "alternateCount" | "required" | "margin"
 > & {
-  color?: number | string;
+  hue?: number;
   fixed?: boolean;
   categoryId: number | null;
   credits: number | null;

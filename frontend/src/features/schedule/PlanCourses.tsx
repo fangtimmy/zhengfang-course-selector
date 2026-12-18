@@ -1,3 +1,4 @@
+import { CourseDot } from "../../components/WeekCourse";
 import type { View, Plan, PlanItem, Section } from "../../app/types";
 import { useState } from "react";
 import { CurrentMark } from "./ExistingCourses";
@@ -116,7 +117,7 @@ export function PlanCourses({
           key={item.courseKey}
           onClick={() => setInspected(item)}
         >
-          <span className="course-dot" data-color={item.color} />
+          <CourseDot hue={item.hue} />
           <span className="grid min-w-0 gap-1 text-left">
             <span className="flex flex-wrap items-center gap-2">
               {item.courseName}

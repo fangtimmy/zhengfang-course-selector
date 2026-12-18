@@ -25,7 +25,7 @@ export function SlotGrid({
             {meetings.map(({ item }) => (
               <WeekCourse
                 key={item.courseKey}
-                color={item.color}
+                hue={item.hue}
                 name={item.courseName}
                 changed={changed.has(item.courseKey)}
                 onInspect={() => onInspect(item)}

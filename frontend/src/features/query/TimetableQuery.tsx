@@ -17,7 +17,7 @@ import {
 import { Dialog, DialogHeader, DialogTitle, DialogPopup, DialogPanel } from "../../components/ui/dialog";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../../components/ui/tabs";
 import { Spinner } from "../../components/ui/spinner";
-import { WeekCourse, createCourseColors } from "../../components/WeekCourse";
+import { WeekCourse, courseHues } from "../../components/WeekCourse";
 import { WeekGrid } from "../../components/WeekGrid";
 import { WeekSelect } from "../../components/WeekSelect";
 import { maxWeek, maxJieci, weekdayNames } from "../../shared/constants";
@@ -111,7 +111,7 @@ function Results({ data, form }: { data: PublishedTimetable; form: Form }) {
   const [detail, setDetail] = useState<Entry | null>(null);
   const [list, setList] = useState(false);
   const { timed, other, periods, weeks } = useMemo(() => {
-    const colorFor = createCourseColors();
+    const hues = courseHues(data.entries.map((item) => item.courseCode || item.name));
     let periods = maxJieci,
       weeks = maxWeek;
     const timed = [],
@@ -126,7 +126,7 @@ function Results({ data, form }: { data: PublishedTimetable; form: Form }) {
         periods = Math.max(p, periods);
       }
       const key = item.courseCode || item.name;
-      timed.push({ ...item, index, color: colorFor(key) });
+      timed.push({ ...item, index, hue: hues.get(key) });
     }
     return { timed, other, periods, weeks };
   }, [data]);
@@ -190,7 +190,7 @@ function Results({ data, form }: { data: PublishedTimetable; form: Form }) {
                     {meetings.map(({ item }) => (
                       <WeekCourse
                         key={item.index}
-                        color={item.color}
+                        hue={item.hue}
                         name={item.name}
                         title={[item.name, item.teacher, item.location, when(item)]
                           .filter(Boolean)

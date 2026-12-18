@@ -13,6 +13,7 @@ import { entryStatus } from "./ExistingCourses";
 import { PreferenceComparison } from "./PreferenceComparison";
 import { goTo } from "./schedule";
 import { CourseDetails, PlanCourses, PlanNotes } from "./PlanCourses";
+import { courseHues, CourseDot } from "../../components/WeekCourse";
 import { SlotGrid } from "./SlotGrid";
 import { meetingTimes, timeSummary } from "./time";
 
@@ -186,7 +187,7 @@ function Difference({
   }
   return (
     <Button variant="ghost" className="changed-course" onClick={() => onInspect(item)}>
-      <span className="course-dot" data-color={item.color} />
+      <CourseDot hue={item.hue} />
       <span>{item.courseName}</span>
       <span>{changes.join(" · ")}</span>
       <ChevronRight className="size-3.5" />
@@ -309,28 +310,28 @@ export function PlansTab({ busy }: { busy: boolean }) {
   if (!meta || !plans.length) return <EmptyPlans schedule={schedule} busy={busy} />;
 
   const plan = plans[selectedPlanIndex];
-  const colors = new Map(candidates.map((course, index) => [course.key, index % 8]));
-  const courses = plan.items.map((item) => ({ ...item, color: colors.get(item.courseKey) }));
   const fixed = new Set(
     meta.rules.rules
       .filter((rule) => rule.type === "include_selected" && rule.enabled)
       .flatMap((rule) => rule.params.statuses),
   );
-  const occupied = snap.timetable.entries
-    .filter(
-      (entry) => fixed.has(entryStatus(entry)) && !candidates.some((course) => course.kchId === entry.kchId),
-    )
-    .map((entry) => ({
-      ...entry,
-      color: "fixed",
-      fixed: true,
-      isCurrent: true,
-      credits: entry.creditValue,
-      currentStatus: entryStatus(entry),
-      courseKey: "fixed-" + (entry.jxbId || entry.kchId),
-      courseName: entry.name,
-      classLabel: entry.classNo,
-    }));
+  const fixedEntries = snap.timetable.entries.filter(
+    (entry) => fixed.has(entryStatus(entry)) && !candidates.some((course) => course.kchId === entry.kchId),
+  );
+  const fixedKey = (entry: (typeof fixedEntries)[number]) => "fixed-" + (entry.kchId || entry.name);
+  const hues = courseHues([...candidates.map((course) => course.key), ...fixedEntries.map(fixedKey)]);
+  const courses = plan.items.map((item) => ({ ...item, hue: hues.get(item.courseKey) }));
+  const occupied = fixedEntries.map((entry) => ({
+    ...entry,
+    hue: hues.get(fixedKey(entry)),
+    fixed: true,
+    isCurrent: true,
+    credits: entry.creditValue,
+    currentStatus: entryStatus(entry),
+    courseKey: "fixed-" + (entry.jxbId || entry.kchId),
+    courseName: entry.name,
+    classLabel: entry.classNo,
+  }));
 
   return (
     <div className="plans-tab">

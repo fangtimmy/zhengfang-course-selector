@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "react";
 import { useSnapshot } from "valtio";
 import { useAppContext } from "../../app/app-context";
 import { state } from "../../app/state";
-import { WeekCourse, createCourseColors } from "../../components/WeekCourse";
+import { WeekCourse, courseHues } from "../../components/WeekCourse";
 import { WeekGrid, type Meeting } from "../../components/WeekGrid";
 import { maxWeek, weekdayNames, DETAIL_HEIGHT_KEY } from "../../shared/constants";
 import { formatWeekRanges, clamp } from "../../shared/utils";
@@ -16,9 +16,14 @@ import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuCheckboxItem } from "../../
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
 import { CalendarX, CircleMinus, Ellipsis, Eye, RefreshCw, SlidersHorizontal, Wrench } from "lucide-react";
 
-type ColoredEntry = View<Entry> & { color?: number };
+type ColoredEntry = View<Entry> & { hue?: number };
+
+function courseId(entry: View<Entry>) {
+  return entry.kchId || entry.name;
+}
+
 function cellItemKey(entry: View<Entry>, display: AppState["timetableDisplay"]) {
-  const parts = [entry.name];
+  const parts = [courseId(entry), entry.name];
   if (display.location) parts.push(entry.location || "");
   if (display.teacher) parts.push(entry.teacherName || "");
   if (display.credit) parts.push(entry.creditText || "");
@@ -227,7 +232,7 @@ function TimetableCell({
         {(otherWeek ? items.slice(0, 2) : items).map(([key, { item, weeks }]) => (
           <WeekCourse
             key={key}
-            color={item.color}
+            hue={item.hue}
             name={display.courseName ? item.name : undefined}
             details={[
               display.location && item.location,
@@ -341,8 +346,8 @@ export function TimetableView() {
   }
 
   const entries = useMemo(() => {
-    const colorFor = createCourseColors();
-    return snap.timetable.entries.map((item) => ({ ...item, color: colorFor(item.name) }));
+    const hues = courseHues(snap.timetable.entries.map(courseId));
+    return snap.timetable.entries.map((item) => ({ ...item, hue: hues.get(courseId(item)) }));
   }, [snap.timetable.entries]);
   const weekCounts = useMemo(computeWeekCounts, [snap.timetable.entries]);
   const creditBreakdown = useMemo(computeCreditStats, [snap.timetable.entries]);
