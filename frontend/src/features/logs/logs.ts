@@ -1,74 +1,72 @@
 import type { Feature, LogEntry } from "../../app/types";
-
 import { apiPostEmpty } from "../../api/client";
+
+export const logTypes = { request: "请求", business: "业务", debug: "调试", system: "系统" };
+const requests: Record<string, string> = {
+  login_getPublicKey: "登录公钥",
+  login_slogin: "验证登录",
+  index_cxYhxxIndex: "账号信息",
+  zzxkyzb_cxZzxkYzbIndex: "课程大类",
+  zzxkyzb_cxZzxkYzbDisplay: "选课轮次",
+  zzxkyzb_cxZzxkYzbPartDisplay: "课程分页",
+  zzxkyzb_cxZzxkYzbChoosedDisplay: "已选课表",
+  zzxkyzbjk_cxJxbWithKchZzxkYzb: "教学班",
+  zzxkyzbjk_xkBcZyZzxkYzb: "选课",
+  zzxkyzb_tuikBcZzxkYzb: "退课",
+  xsxyqk_cxXsxyqkIndex: "学业情况",
+  xsxyqk_cxJxzxjhxfyqKcxx: "学业课程",
+  xsxyqk_cxJxzxjhxfyqFKcxx: "学业课程",
+  xsxyqk_cxKczxAllIndex: "绩点明细",
+  xskbcx_cxXskbcxIndex: "个人课表选项",
+  xskbcx_cxXsgrkb: "个人课表",
+  bjkbdy_cxBjkbdyIndex: "班级列表",
+  bjkbdy_cxBjkbdyTjkbList: "匹配班级",
+  bjkbdy_cxXnxqsfkz: "开放状态",
+  bjkbdy_cxBjKb: "班级课表",
+  common_cxKcJbxx: "学业课程详情",
+  common_cxKcxxModel: "课程详情",
+  common_cxJsxxModel: "教师详情",
+  common_queryXyPaged: "学院列表",
+  common_queryZyPaged: "专业列表",
+  common_queryKkbmPaged: "开课部门",
+  common_queryKclbListPaged: "课程类别",
+  common_queryKcxzPaged: "课程性质",
+  common_queryKcgsPaged: "课程归属",
+  comm_cxJcsjList: "基础选项",
+  common_querySkjcList: "上课节次",
+  grid_cxCommonSelectList: "筛选选项",
+};
+
+export function requestLabel(item: LogEntry) {
+  const action = item.path
+    ?.split("/")
+    .pop()
+    ?.replace(/\.html$/, "");
+  return action && Object.hasOwn(requests, action) ? requests[action] : action || item.message;
+}
+
+export function formatDuration(ms?: number) {
+  if (ms == null) return "";
+  return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(2) + " s";
+}
+
+export function logEntryKey(item: LogEntry) {
+  return item.requestId || "log-" + item.id;
+}
 
 export function createLogsFeature({ state }: Pick<Feature, "state">) {
   function renderLogs(items: LogEntry[]) {
-    for (const item of items) {
-      upsertLogEntry(item);
-      state.logSince = Math.max(state.logSince, item.id);
-    }
-  }
-
-  function logEntryKey(item: LogEntry) {
-    return item.requestId || `log-${item.id}`;
-  }
-
-  function describeLogEntry(item: LogEntry) {
-    if (item.type === "request") {
-      if (item.phase === "start") return `${item.method || "HTTP"} ${item.path || ""} (...)`;
-      const status = item.status ?? "ERR";
-      const cost = item.ms ?? 0;
-      return `${item.method || "HTTP"} ${item.path || ""} (${status}, ${cost}ms)`;
-    }
-    return item.message;
-  }
-
-  function logTypeLabel(type: LogEntry["type"]) {
-    const labels = {
-      request: "REQ",
-      business: "BUS",
-      debug: "DBG",
-      system: "SYS",
-    };
-    return labels[type] || "LOG";
-  }
-
-  function logTypeText(type: LogEntry["type"]) {
-    const labels = {
-      request: "请求",
-      business: "业务",
-      debug: "调试",
-      system: "系统",
-    };
-    return labels[type] || "日志";
-  }
-
-  function visibleLogItems() {
-    if (state.logFilterType === "all") return state.logItems;
-    return state.logItems.filter((item) => item.type === state.logFilterType);
-  }
-
-  function logTimestampText(item: LogEntry, index: number) {
-    const items = visibleLogItems();
-    if (index <= 0) return `[${item.timestamp}]`;
-    return items[index - 1]?.timestamp === item.timestamp ? "" : `[${item.timestamp}]`;
+    for (const item of items) upsertLogEntry(item);
   }
 
   function upsertLogEntry(item: LogEntry) {
     const key = logEntryKey(item);
-    const existing = state.logEntries.get(key);
-    const merged = { ...existing, ...item };
-    state.logEntries.set(key, merged);
     const index = state.logItems.findIndex((entry) => logEntryKey(entry) === key);
     if (index >= 0) {
-      state.logItems[index] = merged;
+      state.logItems[index] = item;
     } else {
-      state.logItems.push(merged);
-      if (state.logItems.length > 600) {
-        const removed = state.logItems.shift();
-        if (removed) state.logEntries.delete(logEntryKey(removed));
-      }
+      state.logItems.push(item);
+      if (state.logItems.length > 600) state.logItems.shift();
     }
   }
 
@@ -77,8 +75,6 @@ export function createLogsFeature({ state }: Pick<Feature, "state">) {
   }
 
   function openLogDetail(logKey: string) {
-    const entry = state.logEntries.get(logKey);
-    if (!entry) return;
     state.logDetailKey = logKey;
   }
 
@@ -88,9 +84,8 @@ export function createLogsFeature({ state }: Pick<Feature, "state">) {
 
   function clearLogs() {
     return apiPostEmpty("/api/logs/clear").then(() => {
-      state.logSince = 0;
+      closeLogDetail();
       state.logItems = [];
-      state.logEntries.clear();
     });
   }
 
@@ -99,12 +94,6 @@ export function createLogsFeature({ state }: Pick<Feature, "state">) {
     openLogDetail,
     closeLogDetail,
     clearLogs,
-    describeLogEntry,
     formatLogDetailBlock,
-    logEntryKey,
-    logTypeLabel,
-    logTypeText,
-    visibleLogItems,
-    logTimestampText,
   };
 }

@@ -27,7 +27,6 @@ export function connectEvents(app: App) {
     }
     tasks.items = data.jobs;
     state.logItems = [];
-    state.logEntries.clear();
     app.logs.renderLogs(data.logs);
   });
   source.addEventListener("log", (event) => app.logs.renderLogs([JSON.parse(event.data)]));

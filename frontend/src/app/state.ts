@@ -109,7 +109,6 @@ const initialState = () => ({
     status: "",
     selectedPlanIndex: 0,
   } as Schedule,
-  logSince: 0,
   selectedCell: null as { day: number; jieci: number } | null,
   modalClass: null as Modal | null,
   courseDetail: null as Detail | null,
@@ -121,10 +120,9 @@ const initialState = () => ({
   rawPreviewVisible: true,
   rawTab: "preview",
   rawPreviewSrcdoc: "",
-  logFilterType: "all",
+  logFilterType: "all" as "all" | LogEntry["type"],
   logItems: [] as LogEntry[],
   logDetailKey: null as string | null,
-  logEntries: new Map<string, LogEntry>(),
 });
 
 export const state = proxy(initialState());

@@ -1,3 +1,4 @@
+import { logEntryKey, logTypes, requestLabel } from "../features/logs/logs";
 import { lazy, Suspense } from "react";
 import { FieldRow } from "../components/Panel";
 import { useCallback } from "react";
@@ -141,12 +142,14 @@ export function ModalLayer() {
     if (modalClass?.item) return isSelectedClass(modalClass.item) ? "退课" : "选课";
     return "操作";
   })();
-  const logDetailEntry = snap.logDetailKey ? snap.logEntries.get(snap.logDetailKey) : null;
+  const logDetailEntry = snap.logDetailKey
+    ? snap.logItems.find((entry) => logEntryKey(entry) === snap.logDetailKey)
+    : null;
   const logDetailTitle = (() => {
     if (!logDetailEntry) return "日志详情";
     return logDetailEntry.type === "request"
-      ? `${logDetailEntry.method || "HTTP"} ${logDetailEntry.path || ""}`
-      : `${app.logs.logTypeText(logDetailEntry.type)} #${logDetailEntry.id}`;
+      ? [logDetailEntry.method, requestLabel(logDetailEntry)].join(" ")
+      : `${logTypes[logDetailEntry.type]} #${logDetailEntry.id}`;
   })();
   const pickerKeyStr = (() => {
     if (!picker) return "";
@@ -827,7 +830,7 @@ export function ModalLayer() {
       </Dialog>
 
       <Dialog
-        open={!!snap.logDetailKey}
+        open={!!logDetailEntry}
         onOpenChange={(open) => {
           if (!open) app.logs.closeLogDetail();
         }}
@@ -847,17 +850,21 @@ export function ModalLayer() {
                   <>
                     <FieldRow label="时间">{logDetailEntry.timestamp}</FieldRow>
                     <FieldRow label="类型">
-                      {app.logs.logTypeText(logDetailEntry.type)} / {logDetailEntry.level || "info"}
+                      {logTypes[logDetailEntry.type]} / {logDetailEntry.level || "info"}
                     </FieldRow>
-                    <FieldRow label="状态">{String(logDetailEntry.status ?? "ERROR")}</FieldRow>
-                    <FieldRow label="耗时">{String(logDetailEntry.ms ?? 0)}ms</FieldRow>
+                    <FieldRow label="状态">
+                      {logDetailEntry.phase === "start" ? "等待中" : logDetailEntry.status || "请求失败"}
+                    </FieldRow>
+                    <FieldRow label="耗时">
+                      {logDetailEntry.ms == null ? "—" : logDetailEntry.ms + " ms"}
+                    </FieldRow>
                     <FieldRow label="URL">{logDetailEntry.path || ""}</FieldRow>
                   </>
                 ) : (
                   <>
                     <FieldRow label="时间">{logDetailEntry.timestamp}</FieldRow>
                     <FieldRow label="类型">
-                      {app.logs.logTypeText(logDetailEntry.type)} / {logDetailEntry.level || "info"}
+                      {logTypes[logDetailEntry.type]} / {logDetailEntry.level || "info"}
                     </FieldRow>
                     <FieldRow label="消息">
                       <pre className="data-block">
