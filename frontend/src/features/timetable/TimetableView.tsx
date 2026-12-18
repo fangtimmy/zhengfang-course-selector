@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 import { useSnapshot } from "valtio";
 import { useAppContext } from "../../app/app-context";
 import { state } from "../../app/state";
+import { WeekCourse, createCourseColors } from "../../components/WeekCourse";
 import { WeekGrid, type Meeting } from "../../components/WeekGrid";
 import { maxWeek, weekdayNames, DETAIL_HEIGHT_KEY } from "../../shared/constants";
 import { formatWeekRanges, clamp } from "../../shared/utils";
@@ -15,20 +16,13 @@ import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuCheckboxItem } from "../../
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
 import { CalendarX, CircleMinus, Ellipsis, Eye, RefreshCw, SlidersHorizontal, Wrench } from "lucide-react";
 
-type CellItem = {
-  jxbId: string;
-  name: string;
-  location: string;
-  credit: string;
-  teacher: string;
-  weeks: number[];
-  time: string;
-};
+type ColoredEntry = View<Entry> & { color?: number };
 function cellItemKey(entry: View<Entry>, display: AppState["timetableDisplay"]) {
   const parts = [entry.name];
   if (display.location) parts.push(entry.location || "");
   if (display.teacher) parts.push(entry.teacherName || "");
   if (display.credit) parts.push(entry.creditText || "");
+  if (display.time) parts.push(entry.sksj);
   return parts.join("|");
 }
 
@@ -202,76 +196,69 @@ function TimetableDetail() {
 
 function TimetableCell({
   day,
-  period: jieci,
+  period,
+  span,
   meetings,
   otherWeek,
 }: {
   day: number;
   period: number;
-  meetings: Meeting<View<Entry>>[];
+  span: number;
+  meetings: Meeting<ColoredEntry>[];
   otherWeek: boolean;
 }) {
   const app = useAppContext();
-  const snap = useSnapshot(state);
-  void snap.timetableVersion;
-  const display = snap.timetableDisplay;
-  const byName = new Map<string, CellItem>();
-  for (const { item, weeks } of meetings) {
-    const key = cellItemKey(item, display);
-    if (!byName.has(key))
-      byName.set(key, {
-        jxbId: item.jxbId,
-        name: item.name,
-        location: item.location,
-        credit: item.creditText,
-        teacher: item.teacherName,
-        weeks: [...weeks].sort((a, b) => a - b),
-        time: item.sksj,
-      });
+  const { selectedCell, timetableDisplay: display } = useSnapshot(state);
+  const courses = new Map<string, Meeting<ColoredEntry>>();
+  for (const meeting of meetings) {
+    const key = cellItemKey(meeting.item, display);
+    const previous = courses.get(key);
+    if (previous) previous.weeks.push(...meeting.weeks);
+    else courses.set(key, { item: meeting.item, weeks: [...meeting.weeks] });
   }
-  const active = snap.selectedCell && snap.selectedCell.day === day && snap.selectedCell.jieci === jieci;
-
-  function selectCell() {
-    if (active) app.timetable.renderTimetableDetailAll();
-    else app.timetable.renderTimetableCellDetail(day, jieci);
-  }
-
-  function renderItem(item: CellItem, index: number) {
-    return (
-      <div key={item.jxbId || index}>
-        {display.courseName && <div>{item.name}</div>}
-        {display.location && item.location && (
-          <div className="timetable-cell-location text-xs text-muted-foreground">{item.location}</div>
-        )}
-        {display.credit && item.credit && (
-          <div className="timetable-cell-location text-xs text-muted-foreground">{item.credit}</div>
-        )}
-        {display.teacher && item.teacher && (
-          <div className="timetable-cell-location text-xs text-muted-foreground">{item.teacher}</div>
-        )}
-        {display.weeks && item.weeks.length ? (
-          <div className="timetable-cell-location text-xs text-muted-foreground">
-            {formatWeekRanges(item.weeks)}
-          </div>
-        ) : null}
-        {display.time && item.time && (
-          <div className="timetable-cell-location text-xs text-muted-foreground">{item.time}</div>
-        )}
-      </div>
-    );
-  }
-
-  const items = [...byName.values()];
+  const items = [...courses];
+  const names = items.map(([, { item }]) => item.name).join("、");
+  const title = meetings
+    .map(({ item }) => [item.name, item.location, item.teacherName, item.sksj].filter(Boolean).join(" · "))
+    .join("\n");
   return (
-    <button
-      type="button"
-      className={cx("timetable-cell-button", otherWeek && "timetable-cell-dim")}
-      aria-label={weekdayNames[day - 1] + "第" + jieci + "节 " + items.map((item) => item.name).join("、")}
-      aria-pressed={!!active}
-      onClick={selectCell}
-    >
-      {(otherWeek ? items.slice(0, 2) : items).map(renderItem)}
-    </button>
+    <div className="timetable-cell">
+      <div className={cx("week-block", otherWeek && "timetable-cell-dim")}>
+        {(otherWeek ? items.slice(0, 2) : items).map(([key, { item, weeks }]) => (
+          <WeekCourse
+            key={key}
+            color={item.color}
+            name={display.courseName ? item.name : undefined}
+            details={[
+              display.location && item.location,
+              display.credit && item.creditText,
+              display.teacher && item.teacherName,
+              display.weeks && formatWeekRanges(weeks),
+              display.time && item.sksj,
+            ]}
+          />
+        ))}
+      </div>
+      <div className="timetable-periods" title={title}>
+        {Array.from({ length: span }, (_, offset) => {
+          const jieci = period + offset;
+          const active = selectedCell?.day === day && selectedCell.jieci === jieci;
+          return (
+            <button
+              key={jieci}
+              type="button"
+              className="timetable-cell-button"
+              aria-label={weekdayNames[day - 1] + "第" + jieci + "节 " + names}
+              aria-pressed={active}
+              onClick={() => {
+                if (active) app.timetable.renderTimetableDetailAll();
+                else app.timetable.renderTimetableCellDetail(day, jieci);
+              }}
+            />
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -353,6 +340,10 @@ export function TimetableView() {
       .sort((a, b) => b.credit - a.credit);
   }
 
+  const entries = useMemo(() => {
+    const colorFor = createCourseColors();
+    return snap.timetable.entries.map((item) => ({ ...item, color: colorFor(item.name) }));
+  }, [snap.timetable.entries]);
   const weekCounts = useMemo(computeWeekCounts, [snap.timetable.entries]);
   const creditBreakdown = useMemo(computeCreditStats, [snap.timetable.entries]);
   const localTotalCredit = useMemo(
@@ -371,7 +362,7 @@ export function TimetableView() {
 
   return (
     <div id="tab-timetable" className="flex flex-col flex-1 min-h-0">
-      <div className="flex items-center gap-2 min-h-[34px] py-[3px] px-1.5 bg-card border-b border-border">
+      <div className="flex flex-wrap items-center gap-2 min-h-[34px] py-[3px] px-1.5 bg-card border-b border-border">
         <div className="flex items-center gap-1">
           <Menu
             open={snap.openMenu === "timetable-display-menu"}
@@ -428,12 +419,9 @@ export function TimetableView() {
           }}
         />
         <div className="flex items-center gap-1 ml-auto">
-          <Popover>
-            <PopoverTrigger render={<Button variant="outline" size="sm" />}>
-              已选{selectedCourseCount(snap)}门课程
-            </PopoverTrigger>
-            <PopoverPopup align="start"></PopoverPopup>
-          </Popover>
+          <span className="text-xs whitespace-nowrap text-muted-foreground px-1">
+            已选 {selectedCourseCount(snap)} 门
+          </span>
           <Popover>
             <PopoverTrigger render={<Button variant="outline" size="sm" />}>
               学分{localTotalCredit.toFixed(1)}/{snap.timetable.maxCredit || 32}
@@ -465,7 +453,8 @@ export function TimetableView() {
       </div>
       <div className="timetable-wrap">
         <WeekGrid
-          items={snap.timetable.entries}
+          items={entries}
+          merge
           week={snap.displayWeek}
           showOtherWeeks
           renderCell={(cell) => <TimetableCell {...cell} />}

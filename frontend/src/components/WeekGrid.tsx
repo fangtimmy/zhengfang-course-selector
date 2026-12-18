@@ -43,7 +43,14 @@ function buildRows<T extends Scheduled>(
         cell.meetings.length &&
         previous.meetings.length === cell.meetings.length &&
         previous.otherWeek === cell.otherWeek &&
-        cell.meetings.every((entry, i) => entry.item === previous?.meetings[i].item)
+        cell.meetings.every((entry, i) => {
+          const above = previous?.meetings[i];
+          return (
+            entry.item === above?.item &&
+            entry.weeks.length === above.weeks.length &&
+            entry.weeks.every((w, idx) => w === above.weeks[idx])
+          );
+        })
       ) {
         previous.span++;
         cell.span = 0;

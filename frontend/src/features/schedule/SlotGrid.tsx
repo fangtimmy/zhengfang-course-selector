@@ -1,7 +1,6 @@
 import type { View, PlanItem } from "../../app/types";
 import { WeekGrid } from "../../components/WeekGrid";
-import { Button } from "../../components/ui/button";
-import { cx } from "../../shared/utils";
+import { WeekCourse } from "../../components/WeekCourse";
 import { statusLabels } from "./ExistingCourses";
 
 export function SlotGrid({
@@ -24,26 +23,27 @@ export function SlotGrid({
         meetings.length > 0 && (
           <div className="week-block">
             {meetings.map(({ item }) => (
-              <Button
-                variant="ghost"
+              <WeekCourse
                 key={item.courseKey}
-                data-color={item.color}
-                className={cx("week-course", changed.has(item.courseKey) && "is-different")}
-                onClick={() => onInspect(item)}
+                color={item.color}
+                name={item.courseName}
+                changed={changed.has(item.courseKey)}
+                onInspect={() => onInspect(item)}
                 title={[item.courseName, item.teacherName, item.sksj, item.location]
                   .filter(Boolean)
                   .join(" · ")}
-              >
-                <span>{item.courseName}</span>
-                {span >= 2 && meetings.length === 1 && (
-                  <small>
-                    {item.fixed
-                      ? statusLabels[item.currentStatus ?? "selected"] + "占用"
-                      : item.teacherName || item.classLabel}
-                  </small>
-                )}
-                {span >= 3 && meetings.length === 1 && item.location && <small>{item.location}</small>}
-              </Button>
+                details={
+                  meetings.length === 1
+                    ? [
+                        span >= 2 &&
+                          (item.fixed
+                            ? statusLabels[item.currentStatus ?? "selected"] + "占用"
+                            : item.teacherName || item.classLabel),
+                        span >= 3 && item.location,
+                      ]
+                    : []
+                }
+              />
             ))}
           </div>
         )

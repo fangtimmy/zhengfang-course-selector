@@ -17,6 +17,7 @@ import {
 import { Dialog, DialogHeader, DialogTitle, DialogPopup, DialogPanel } from "../../components/ui/dialog";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../../components/ui/tabs";
 import { Spinner } from "../../components/ui/spinner";
+import { WeekCourse, createCourseColors } from "../../components/WeekCourse";
 import { WeekGrid } from "../../components/WeekGrid";
 import { WeekSelect } from "../../components/WeekSelect";
 import { maxWeek, maxJieci, weekdayNames } from "../../shared/constants";
@@ -110,7 +111,7 @@ function Results({ data, form }: { data: PublishedTimetable; form: Form }) {
   const [detail, setDetail] = useState<Entry | null>(null);
   const [list, setList] = useState(false);
   const { timed, other, periods, weeks } = useMemo(() => {
-    const names = new Map<string, number>();
+    const colorFor = createCourseColors();
     let periods = maxJieci,
       weeks = maxWeek;
     const timed = [],
@@ -125,8 +126,7 @@ function Results({ data, form }: { data: PublishedTimetable; form: Form }) {
         periods = Math.max(p, periods);
       }
       const key = item.courseCode || item.name;
-      if (!names.has(key)) names.set(key, names.size % 8);
-      timed.push({ ...item, index, color: names.get(key) });
+      timed.push({ ...item, index, color: colorFor(key) });
     }
     return { timed, other, periods, weeks };
   }, [data]);
@@ -188,20 +188,19 @@ function Results({ data, form }: { data: PublishedTimetable; form: Form }) {
                 meetings.length > 0 && (
                   <div className="week-block">
                     {meetings.map(({ item }) => (
-                      <Button
+                      <WeekCourse
                         key={item.index}
-                        variant="ghost"
-                        data-color={item.color}
-                        className="week-course"
+                        color={item.color}
+                        name={item.name}
                         title={[item.name, item.teacher, item.location, when(item)]
                           .filter(Boolean)
                           .join(" · ")}
-                        onClick={() => setDetail(item)}
-                      >
-                        <span>{item.name}</span>
-                        {item.location && span >= 2 && <small>{item.location}</small>}
-                        {item.teacher && span >= 3 && meetings.length === 1 && <small>{item.teacher}</small>}
-                      </Button>
+                        onInspect={() => setDetail(item)}
+                        details={[
+                          span >= 2 && item.location,
+                          span >= 3 && meetings.length === 1 && item.teacher,
+                        ]}
+                      />
                     ))}
                   </div>
                 )
