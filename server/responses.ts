@@ -80,9 +80,6 @@ const login = z.object({
   accountId: text,
   sessionId: text,
   studentNumber: text,
-  categories,
-  tree: categories,
-  timetable,
 });
 const mutation = z.object({ ok: z.boolean(), message: text, timetable });
 const plan = z.looseObject({

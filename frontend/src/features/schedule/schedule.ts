@@ -50,7 +50,7 @@ export function createScheduleFeature({ getApp }: Feature) {
   }
 
   async function addFromTimetable(statuses: string[]) {
-    const result = await changeCandidates("", { fromTimetable: true, statuses }, "正在导入当前课表…");
+    const result = await changeCandidates("", { fromTimetable: true, statuses }, "正在导入已选课表…");
     const parts = [`导入 ${result.added} 门课程`];
     if (result.updated) parts.push(`已有 ${result.updated} 门`);
     if (result.unresolved?.length) {

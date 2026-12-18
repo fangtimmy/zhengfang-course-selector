@@ -6,7 +6,14 @@ import { Session } from "../server/session";
 
 export function fixture(legacy?: { student_number: string; password: string }) {
   const requests: string[] = [];
-  const options = { delay: 0, submit: "ok", empty: false, tableFailure: false, expired: false };
+  const options = {
+    delay: 0,
+    submit: "ok",
+    empty: false,
+    tableFailure: false,
+    expired: false,
+    closed: false,
+  };
   const course = { kch_id: "M", kcmc: "高等数学", xf: "2.0", jxb_id: "A", yxzrs: "2" };
   const section = {
     ...course,
@@ -50,6 +57,8 @@ export function fixture(legacy?: { student_number: string; password: string }) {
         case "xsxyqk_cxJxzxjhxfyqKcxx":
           return Response.json([{ KCH_ID: "M", KCMC: "高等数学", XF: 2, XDZT: "4" }]);
         case "zzxkyzb_cxZzxkYzbIndex":
+          if (options.closed)
+            return new Response("<p>对不起，当前不属于选课阶段，如有需要，请与管理员联系！</p>");
           return new Response(
             '<input id="firstKklxmc" value="主修课程"><input id="firstKklxdm" value="1"><input id="firstXkkzId" value="x"><input id="njdm_id" value="2026">',
           );

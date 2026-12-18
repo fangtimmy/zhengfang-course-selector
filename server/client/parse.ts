@@ -65,8 +65,14 @@ export function parseCategories(html: string) {
       order: fields.first_xkkz_xh || "",
     });
   }
-  if (!items.length && !html.includes("您不在可选课名单中"))
-    throw new ApiError("无法识别选课首页，请检查选课开放时间和学校适配", "parse_error", 502);
+  if (!items.length) {
+    const notice = $("body").text().replace(/\s+/g, "");
+    if (/不属于选课阶段|不在(?:当前)?选课时间|选课(?:尚未开始|已结束|未开放)/.test(notice))
+      throw new ApiError("当前不在选课时间内", "enrollment_closed", 409);
+    if (notice.includes("不在可选课名单中"))
+      throw new ApiError("当前账号不在可选课名单中", "enrollment_ineligible", 403);
+    throw new ApiError("无法识别教务选课首页", "parse_error", 502);
+  }
   return { fields, items, hasRound };
 }
 export type Category = ReturnType<typeof parseCategories>["items"][number];

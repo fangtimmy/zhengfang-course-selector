@@ -91,7 +91,8 @@ const initialState = () => ({
   displayWeek: 1,
   enrolling: false,
   timetableVersion: 0,
-  activeTab: "tree",
+  activeTab: "home",
+  enrollment: { loading: false, error: "" },
   schedule: {
     loaded: false,
     loading: false,

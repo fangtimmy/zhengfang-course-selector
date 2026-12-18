@@ -35,7 +35,35 @@ export function createApp() {
     schedule: createScheduleFeature(deps),
     tree: createTreeFeature(deps),
     start,
+    switchTab,
+    openEnrollment,
   };
+  function switchTab(tab: string) {
+    state.activeTab = tab;
+    if (tab === "academic" && !state.academicStatus && !state.academicLoading)
+      app.academic.refreshAcademicStatus(false).catch(app.showError);
+    if (["tree", "timetable", "schedule"].includes(tab) && !state.enrollment.error)
+      void openEnrollment();
+  }
+  async function openEnrollment() {
+    const panel = state.enrollment;
+    if (panel.loading) return;
+    panel.error = "";
+    panel.loading = true;
+    try {
+      if (!state.timetable.updatedAt) await app.tree.refreshTimetable(false);
+      if (!state.categories.length) await app.tree.syncTreeState();
+      if (panel === state.enrollment && state.activeTab === "schedule" && !state.schedule.loaded)
+        await app.schedule.loadState();
+    } catch (error) {
+      if (panel !== state.enrollment) return;
+      const issue = error as Error & { code?: string };
+      if (issue.code === "session_changed" || issue.code === "session_expired") showAppError(error);
+      else panel.error = issue.message;
+    } finally {
+      panel.loading = false;
+    }
+  }
   async function start() {
     applyStoredLayout();
     bindSplitters();

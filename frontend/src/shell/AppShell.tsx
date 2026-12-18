@@ -10,12 +10,60 @@ import { WorkspaceTabs } from "../features/tree/WorkspaceTabs";
 import { RightPane } from "./RightPane";
 import {
   FolderTree,
+  LayoutGrid,
+  RefreshCw,
   CalendarDays,
   GraduationCap,
   PanelRightClose,
   PanelRightOpen,
   Wand2,
 } from "lucide-react";
+
+const pages = [
+  { id: "academic", label: "学业情况", icon: GraduationCap },
+  { id: "tree", label: "课程树", icon: FolderTree },
+  { id: "timetable", label: "已选课表", icon: CalendarDays },
+  { id: "schedule", label: "自动排课", icon: Wand2 },
+];
+
+function Workspace() {
+  const app = useAppContext();
+  const { activeTab, enrollment } = useSnapshot(state);
+  if (activeTab === "home")
+    return (
+      <div className="flex flex-1 items-center justify-center overflow-auto p-4">
+        <nav aria-label="教务功能" className="grid w-full max-w-md grid-cols-2 gap-2">
+          {pages.map(({ id, label, icon: Icon }) => (
+            <Button
+              key={id}
+              variant="outline"
+              className="h-14 justify-start gap-3 px-4"
+              onClick={() => app.switchTab(id)}
+            >
+              <Icon className="text-muted-foreground" />
+              {label}
+            </Button>
+          ))}
+        </nav>
+      </div>
+    );
+  if (activeTab !== "academic" && (enrollment.loading || enrollment.error))
+    return (
+      <div
+        role="status"
+        className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+      >
+        {enrollment.loading ? "正在加载选课数据…" : enrollment.error}
+        {!enrollment.loading && (
+          <Button size="sm" variant="outline" onClick={app.openEnrollment}>
+            <RefreshCw />
+            重新加载
+          </Button>
+        )}
+      </div>
+    );
+  return <WorkspaceTabs />;
+}
 
 export function AppShell() {
   const app = useAppContext();
@@ -25,29 +73,20 @@ export function AppShell() {
     <div className="app-shell h-dvh overflow-hidden">
       <div className="main-layout h-dvh overflow-hidden">
         <main className="left-pane min-h-0 overflow-hidden flex flex-col h-full gap-0 p-0 bg-card border-r border-border">
-          <Tabs
-            className="flex-1 min-h-0"
-            value={snap.activeTab}
-            onValueChange={(v) => app.tree.switchTab(v)}
-          >
+          <Tabs className="flex-1 min-h-0" value={snap.activeTab} onValueChange={app.switchTab}>
             <div className="workspace-header grid grid-cols-[minmax(0,1fr)_auto] items-stretch min-h-[35px] bg-muted border-b border-border">
-              <TabsList variant="underline" className="p-0">
-                <TabsTab value="tree">
-                  <FolderTree className="size-4" />
-                  课程树
+              <TabsList variant="underline" className="p-0" aria-label="教务功能">
+                <TabsTab value="home" aria-label="工作台" title="工作台">
+                  <LayoutGrid />
+                  {snap.activeTab === "home" && "工作台"}
                 </TabsTab>
-                <TabsTab value="timetable">
-                  <CalendarDays className="size-4" />
-                  当前课表
-                </TabsTab>
-                <TabsTab value="academic">
-                  <GraduationCap className="size-4" />
-                  学业情况
-                </TabsTab>
-                <TabsTab value="schedule">
-                  <Wand2 className="size-4" />
-                  自动排课
-                </TabsTab>
+                {snap.activeTab !== "home" &&
+                  pages.map(({ id, label, icon: Icon }) => (
+                    <TabsTab key={id} value={id}>
+                      <Icon />
+                      {label}
+                    </TabsTab>
+                  ))}
               </TabsList>
               <div className="workspace-controls flex items-center gap-1 py-[3px] px-1.5 max-lg:flex-wrap">
                 {snap.sidebarCollapsed && <TaskStatus />}
@@ -68,7 +107,7 @@ export function AppShell() {
                 </Button>
               </div>
             </div>
-            {snap.timetable.stale && (
+            {snap.timetable.stale && ["tree", "timetable", "schedule"].includes(snap.activeTab) && (
               <div role="alert" className="flex items-center gap-2 px-3 py-1 text-xs text-warning-foreground">
                 上次提交后，课表状态待确认。
                 <Button
@@ -80,7 +119,7 @@ export function AppShell() {
                 </Button>
               </div>
             )}
-            <WorkspaceTabs />
+            <Workspace />
           </Tabs>
         </main>
 

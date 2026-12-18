@@ -707,15 +707,6 @@ export function createTreeFeature({ state, getApp }: Feature) {
     window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, state.sidebarCollapsed ? "1" : "0");
   }
 
-  function switchTab(tab: string) {
-    const app = getApp();
-    state.activeTab = tab;
-    if (tab === "academic" && !state.academicStatus && !state.academicLoading)
-      app.academic.refreshAcademicStatus(false).catch(app.showError);
-    if (tab === "schedule" && !state.schedule.loaded && !state.schedule.loading)
-      app.schedule.loadState().catch(app.showError);
-  }
-
   async function refreshCategories(force = false) {
     const data = await apiGet<{ items: Category[] }>(`/api/categories${force ? "?refresh=1" : ""}`);
     state.categories = data.items;
@@ -859,7 +850,6 @@ export function createTreeFeature({ state, getApp }: Feature) {
     runDisplayAction,
     runFeatureAction,
     toggleSidebar,
-    switchTab,
     refreshCategories,
     applyTreeState,
     saveTabsState,

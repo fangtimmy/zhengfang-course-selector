@@ -47,7 +47,9 @@ bun run start
 
 通过 `GET /api/v1/accounts` 查询账号，用 `POST /api/v1/accounts/switch` 传入 `accountId` 切换已登录的账号。操作时可在 `X-Session-Id` 请求头中带上账号列表或切换接口返回的 `sessionId`。切换后使用旧标识会收到 HTTP 409。
 
-以下示例从本地快照取得大类，再按大类查询课程。将示例中的 `0` 和 `M` 替换成上一步返回的 `id` 和 `kchId`。
+登录仅验证教务身份。首次读取 `/categories` 或 `/timetable` 时按需加载选课数据，后续复用本地快照。选课未开放时会返回 `enrollment_closed`，账号仍可查询学业。
+
+以下示例先取得课程大类，再按大类查询课程。将示例中的 `0` 和 `M` 替换成上一步返回的 `id` 和 `kchId`。
 
 ~~~sh
 curl http://127.0.0.1:8765/api/v1/categories

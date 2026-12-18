@@ -128,11 +128,11 @@ export function ImportTimetable({ busy, disabled }: { busy: boolean; disabled: b
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button size="sm" variant="outline" disabled={disabled || busy} />}>
         <CalendarPlus />
-        导入当前课表
+        导入已选课表
       </DialogTrigger>
       <DialogPopup closeProps={{ "aria-label": "关闭" }}>
         <DialogHeader>
-          <DialogTitle className="text-base">导入当前课表</DialogTitle>
+          <DialogTitle className="text-base">导入已选课表</DialogTitle>
           <DialogDescription>勾选要参与排课的课程，点击门数查看明细。</DialogDescription>
         </DialogHeader>
         <DialogPanel plain className="overflow-y-auto">

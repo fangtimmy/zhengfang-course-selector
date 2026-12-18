@@ -314,7 +314,7 @@ export function WorkspaceTabs() {
                     onClick={() =>
                       app.schedule
                         .addFromSelection()
-                        .then(() => app.tree.switchTab("schedule"))
+                        .then(() => app.switchTab("schedule"))
                         .catch(app.showError)
                     }
                   >

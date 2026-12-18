@@ -7,23 +7,45 @@ const classes = "/classes?category_id=0&kch_id=M";
 const item = { categoryId: 0, kchId: "M" };
 const choose = { ...item, doJxbId: "D" };
 
-test("API docs and event snapshots are local after login", async () => {
+test("login only verifies identity, snapshots and cached reads stay local", async () => {
   using f = fixture();
   const { app, baseUrl, run, requests } = f;
   await run("/login", { baseUrl, studentNumber: "demo", password: "dummy" });
-  expect(requests).toHaveLength(4);
+  expect(requests).toEqual(["login_getPublicKey", "login_slogin", "index_cxYhxxIndex"]);
   const stream = await f.api("/events");
   const reader = stream.body!.getReader();
   expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: snapshot");
   await reader.cancel();
+  expect((await run("/bootstrap")).timetable).toBeNull();
+  expect(requests).toHaveLength(3);
+  await run("/timetable");
   await Promise.all(
     ["/bootstrap", "/timetable", "/schedule/state", "/categories", "/jobs", "/logs"].map((path) => run(path)),
   );
-  expect(requests).toHaveLength(4);
+  expect(requests).toHaveLength(5);
   const spec = await (await app.request("/openapi.json")).json();
   expect(spec.paths["/choose"].post.responses["202"]).toBeTruthy();
   expect((await app.request("/docs")).status).toBe(200);
   expect(JSON.stringify(await run("/jobs"))).not.toContain("dummy");
+});
+
+test("academic access survives a closed selection period and enrollment can reopen in place", async () => {
+  using f = fixture();
+  f.options.closed = true;
+  const login = await f.login();
+  expect(f.requests).toEqual(["index_cxYhxxIndex"]);
+  await f.run("/academic-status");
+  expect(f.requests).toEqual(["index_cxYhxxIndex", "xsxyqk_cxXsxyqkIndex"]);
+  expect(await (await f.api("/timetable")).json()).toMatchObject({ code: "enrollment_closed" });
+  expect(f.requests.at(-1)).toBe("zzxkyzb_cxZzxkYzbIndex");
+  expect((await f.run("/academic-node-courses?node_id=X"))[0].name).toBe("高等数学");
+  f.options.closed = false;
+  f.options.tableFailure = true;
+  expect((await f.api("/timetable")).status).toBe(502);
+  expect((await f.run("/bootstrap")).sessionId).toBe(login.sessionId);
+  f.options.tableFailure = false;
+  expect((await f.run("/timetable")).entries).toEqual([]);
+  expect(f.requests.filter((path) => path.endsWith("YzbIndex"))).toHaveLength(2);
 });
 
 test("concurrent reads, solver worker, reranking and export share session data", async () => {
@@ -61,7 +83,7 @@ test("explicit refresh and cancellation also work for empty results", async () =
   await f.run("/courses/search", item);
   await f.run(classes);
   await f.run(classes);
-  expect(f.requests).toHaveLength(5);
+  expect(f.requests).toHaveLength(4);
   const { state } = await f.run("/schedule/candidates", { items: [item] });
   expect(state.candidates[0]).toMatchObject({ classesLoaded: true, classCount: 0 });
   const plan = await f.run("/schedule/solve", {});
@@ -173,11 +195,11 @@ test("academic tree loads nodes on demand and reuses them until account change",
   using f = fixture();
   await f.login();
   expect((await f.run("/academic-status")).nodes[0].name).toBe("必修课程");
-  expect(f.requests).toHaveLength(4);
+  expect(f.requests).toHaveLength(2);
   const courses = await f.run("/academic-node-courses?node_id=X");
   expect(courses[0]).toMatchObject({ kchId: "M", name: "高等数学", statusType: "passed" });
   await f.run("/academic-status?tree_only=0");
-  expect(f.requests).toHaveLength(5);
+  expect(f.requests).toHaveLength(3);
   const previous = f.session.id;
   await f.login();
   expect(f.session.id).not.toBe(previous);

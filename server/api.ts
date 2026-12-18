@@ -123,7 +123,11 @@ export function createApi(session = new Session()) {
       if (!parsed.success)
         throw new ApiError(parsed.error.issues.map((e) => e.path.join(".") + " " + e.message).join("，"));
       const data = parsed.data;
-      const snapshot = (path === "/timetable" || path === "/categories") && parsed.data.refresh === "0";
+      const snapshot =
+        (path === "/schedule/state" && session.snapshot) ||
+        (parsed.data.refresh === "0" &&
+          ((path === "/timetable" && session.snapshot) ||
+            (path === "/categories" && session.account.courses.categories.length)));
       if (priority === "local" || snapshot)
         return c.json(
           (await run(data, {
@@ -255,11 +259,10 @@ export function createApi(session = new Session()) {
     },
   };
   get("/tree/state", "课程树快照", empty, () => session.account.courses.tree(), "local");
-  get("/categories", "课程大类", z.object({ refresh }), async (d, p) => {
+  get("/categories", "按需加载选课大类，refresh=1 重新获取", z.object({ refresh }), async (d, p) => {
     const account = session.account;
-    if (d.refresh === "0") return { items: account.courses.categories };
-    p.report("正在刷新课程大类");
-    const result = await account.courses.index(p.signal);
+    const result = await account.courses.index(p, d.refresh === "1");
+    if (d.refresh === "0") return result;
     account.schedule.invalidate();
     account.schedule = new Workspace(account.courses);
     events.emit("invalidate", { schedule: true });
@@ -276,6 +279,7 @@ export function createApi(session = new Session()) {
     }),
     async (d, p) => {
       const { courses, schedule } = session.account;
+      await courses.index(p);
       p.report(`${courses.categories[d.categoryId]?.name} · 第 ${d.page} 页`);
       const data = await courses.page(p.signal, d.categoryId, d.page, d.filters, d.refresh);
       if (d.refresh) {
@@ -310,20 +314,27 @@ export function createApi(session = new Session()) {
       (d, p) => session.account.courses.detail(p.signal, kind, d.kch_id, d.jgh_id),
     );
   }
-  post("/courses/export", "导出全部课程", empty, (_, p) => session.account.courses.export(p), "bulk");
+  post(
+    "/courses/export",
+    "导出全部课程",
+    empty,
+    async (_, p) => {
+      const { courses } = session.account;
+      await courses.index(p);
+      return courses.export(p);
+    },
+    "bulk",
+  );
   const changed = () => {
     const { courses, schedule } = session.account;
     schedule.invalidate();
     events.emit("timetable", courses.table);
   };
-  get("/timetable", "读取课表，refresh=1 主动刷新", z.object({ refresh }), async (d, p) => {
+  get("/timetable", "读取选课系统的已选课表，refresh=1 主动刷新", z.object({ refresh }), async (d, p) => {
     const { courses } = session.account;
-    if (d.refresh === "1") {
-      p.report("正在刷新个人课表");
-      await courses.refreshTable(p.signal);
-      changed();
-    }
-    return courses.table;
+    const table = await courses.loadTable(p, d.refresh === "1");
+    if (d.refresh === "1") changed();
+    return table;
   });
   for (const action of ["choose", "withdraw"] as const) {
     post(
@@ -332,7 +343,7 @@ export function createApi(session = new Session()) {
       action === "choose" ? section : section.omit({ categoryId: true }),
       async (d, p) => {
         const { courses } = session.account;
-        const before = courses.table;
+        const before = await courses.loadTable(p);
         try {
           return await courses.change(p, action, d);
         } finally {
@@ -353,13 +364,11 @@ export function createApi(session = new Session()) {
   get("/academic-node-courses", "学业节点课程", z.object({ node_id: id, refresh }), (d, p) =>
     session.account.academic.node(p.signal, d.node_id, d.refresh === "1"),
   );
-  get(
-    "/schedule/state",
-    "排课候选、规则目录与当前参数",
-    empty,
-    () => session.account.schedule.state(),
-    "local",
-  );
+  get("/schedule/state", "排课候选、规则目录与当前参数", empty, async (_, p) => {
+    const { courses, schedule } = session.account;
+    await courses.loadTable(p);
+    return schedule.state();
+  });
   post(
     "/schedule/candidates",
     "添加排课候选",
@@ -369,7 +378,11 @@ export function createApi(session = new Session()) {
       fromTimetable: z.boolean().optional(),
       statuses: z.array(id).optional(),
     }),
-    (d, p) => session.account.schedule.add(p, d),
+    async (d, p) => {
+      const { courses, schedule } = session.account;
+      await courses.loadTable(p);
+      return schedule.add(p, d);
+    },
     "bulk",
   );
   post("/schedule/candidates/update", "调整候选课程", edits.extend({ key: id }), (d) =>
@@ -413,7 +426,7 @@ export function createApi(session = new Session()) {
       title: "正方教务 API",
       version: "2.0.0",
       description:
-        "多个账号可同时登录，所有操作使用当前账号。通过 /accounts/switch 切换，建议携带 X-Session-Id 以防止误用其他账号。登录后按大类查询课程，再加载教学班。选课使用该班的 doJxbId，退课使用课表返回的 doJxbId。读取按会话缓存，refresh=1 可更新。发送 Prefer: respond-async 获取任务 ID，通过 /events 和 /jobs/{id} 读取进度和结果。提交结果未知时请先刷新课表。",
+        "登录只验证教务身份。学业查询与选课独立。/categories 和 /timetable 首次访问时加载选课数据，enrollment_closed 表示当前不在选课阶段。多个账号可同时登录，通过 /accounts/switch 切换，建议携带 X-Session-Id。选课使用教学班的 doJxbId，退课使用已选课表返回的 doJxbId。读取按会话缓存，refresh=1 可更新。发送 Prefer: respond-async 获取任务 ID，通过 /events 和 /jobs/{id} 读取进度和结果。提交结果未知时请先刷新已选课表。",
     },
     servers: [{ url: "/api/v1" }],
     paths,

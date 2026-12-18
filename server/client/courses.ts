@@ -81,14 +81,21 @@ interface Page {
 export class Courses {
   categories: Category[] = [];
   fields: Fields = {};
-  table: Timetable = timetable([], {}, []);
+  snapshot?: Timetable;
+  get table() {
+    if (!this.snapshot) throw new ApiError("请先加载已选课表", "timetable_required", 409);
+    return this.snapshot;
+  }
   private pages = new Map<string, Page>();
   private rows = new Map<string, Row[]>();
   private metadata = new Map<string, unknown>();
   readonly sections = new Map<string, { classes: TeachingClass[]; loadedAt: number }>();
   constructor(readonly http: Transport) {}
 
-  async index(signal: AbortSignal) {
+  async index(p: Progress, refresh = false) {
+    if (!refresh && this.categories.length) return { items: this.categories };
+    p.report("正在获取课程大类");
+    const { signal } = p;
     const parsed = parseCategories(await this.http.request(path("_cxZzxkYzbIndex"), signal));
     const f = parsed.fields;
     if (!parsed.hasRound && f.first_xkkz_id && f.xszxzt != null && f.first_kklxdm) {
@@ -131,11 +138,17 @@ export class Courses {
   private pick(keys: string) {
     return Object.fromEntries(keys.split(" ").map((k) => [k, this.fields[k] || ""]));
   }
-  async refreshTable(signal: AbortSignal) {
+  async loadTable(p: Progress, refresh = false) {
+    if (!refresh && this.snapshot) return this.snapshot;
+    await this.index(p);
+    p.report("正在获取已选课表");
+    return this.refreshTable(p.signal);
+  }
+  private async refreshTable(signal: AbortSignal) {
     const body = this.pick("jg_id njdm_id zyfx_id bh_id xz ccdm xqh_id xkxnm xkxqm xkly");
     const rows = await this.http.json<Row[]>(path("_cxZzxkYzbChoosedDisplay"), signal, body);
     if (!Array.isArray(rows)) throw new ApiError("课表数据格式异常", "parse_error", 502);
-    return (this.table = timetable(rows, this.fields, this.categories));
+    return (this.snapshot = timetable(rows, this.fields, this.categories));
   }
   private target(id: number) {
     const c = this.categories[id];
@@ -288,14 +301,14 @@ export class Courses {
       if (!result?.flag && result?.flag !== 0) throw new Error("unknown");
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_expired") throw error;
-      this.table = { ...this.table, stale: true };
+      this.snapshot = { ...this.table, stale: true };
       throw new ApiError("提交结果未知，请先刷新课表确认", "outcome_unknown", 502);
     }
     const message = String(result.msg || result.message || "");
     if (!["1", "3"].includes(String(result.flag).trim()))
       throw new ApiError(message || "教务未接受本次操作", "enrollment_rejected", 409);
     p.report("提交成功，正在同步课表");
-    this.table = { ...this.table, stale: true };
+    this.snapshot = { ...this.table, stale: true };
     try {
       await this.refreshTable(p.signal);
     } catch (error) {

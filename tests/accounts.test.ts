@@ -22,7 +22,7 @@ test("switching accounts reuses each login, timetable, course cache and schedule
     password: "demo-two",
     saveCredentials: true,
   });
-  expect(second.timetable.entries).toHaveLength(0);
+  expect((await run("/bootstrap")).timetable).toBeNull();
   expect((await run("/schedule/state")).candidates).toHaveLength(0);
   const before = f.requests.length;
   const stale = await f.app.request("/api/v1/choose", {
@@ -101,14 +101,14 @@ test("cookie login remembers only the last successful address, failed login pres
   using f = fixture();
   using other = fixture();
   const login = await f.login();
-  other.options.tableFailure = true;
+  other.options.expired = true;
   const response = await f.api("/login", {
     baseUrl: other.baseUrl,
     studentNumber: "new",
     password: "not-saved",
     saveCredentials: true,
   });
-  expect(response.status).toBe(502);
+  expect(response.status).toBe(401);
   expect((await f.run("/accounts")).activeAccountId).toBe(login.accountId);
   expect(await Bun.file(f.credentialsFile).json()).toEqual({ lastBaseUrl: f.baseUrl, accounts: [] });
   expect(new Session(f.credentialsFile).bootstrap().baseUrl).toBe(f.baseUrl);

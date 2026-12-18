@@ -30,7 +30,7 @@ export class Session {
   readonly queue = new JobQueue((job) => this.events.emit("job", job));
   id = crypto.randomUUID();
   get snapshot() {
-    return this.current?.courses.table;
+    return this.current?.courses.snapshot;
   }
   private current?: Account;
   private readonly sessions = new Map<string, Account>();
@@ -88,7 +88,7 @@ export class Session {
       disableSslVerify: this.insecure,
       categories: { items: courses?.categories || [] },
       tree: courses?.tree() || { items: [] },
-      timetable: courses?.table || null,
+      timetable: this.snapshot ?? null,
     };
   }
   private activate(account?: Account, expired = false) {
@@ -133,19 +133,17 @@ export class Session {
     let student = saved?.student_number || data.studentNumber?.trim() || "";
     const password = saved?.password || data.password || "";
     const http = new Transport(baseUrl, data.disableSslVerify ?? this.insecure, this.events);
-    p.report("正在验证登录", 0, 3);
-    if (data.cookies) student = await http.useCookies(data.cookies, p.signal);
+    p.report("正在验证登录");
+    if (data.cookies) http.useCookies(data.cookies);
     else {
       if (!student || !password) throw new ApiError("学号和密码不能为空");
       await http.login(student, password, p.signal);
     }
-    p.report("正在获取课程大类", 1, 3);
-    const courses = new Courses(http);
-    const categories = await courses.index(p.signal);
-    p.report("正在获取个人课表", 2, 3);
-    const timetable = await courses.refreshTable(p.signal);
+    p.report("正在确认教务身份");
+    const identity = await http.identity(p.signal);
+    if (data.cookies) student = identity;
     p.signal.throwIfAborted();
-    student ||= courses.fields.xh_id || courses.fields.xh || "";
+    const courses = new Courses(http);
     const previous = [...this.sessions.values()].find(
       (a) => student && a.student === student && a.courses.http.baseUrl === baseUrl,
     );
@@ -170,9 +168,6 @@ export class Session {
       sessionId: this.id,
       accountId: id,
       studentNumber: student,
-      categories,
-      tree: courses.tree(),
-      timetable,
     };
   }
   settings(disable?: boolean) {

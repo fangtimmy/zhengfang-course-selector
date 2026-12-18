@@ -254,7 +254,7 @@ export function CandidateTab({ busy }: { busy: boolean }) {
   const remaining = current.filter((item) => !inPool.has(item.kchId));
   const treeAction = checked.size
     ? () => app.schedule.addFromSelection().catch(app.showError)
-    : () => app.tree.switchTab("tree");
+    : () => app.switchTab("tree");
 
   return (
     <div className="candidate-tab">
@@ -321,7 +321,7 @@ export function CandidateTab({ busy }: { busy: boolean }) {
             )}
           </div>
           <span>
-            当前课表 {timetable.currentCredit} / {timetable.maxCredit} 学分
+            已选课表 {timetable.currentCredit} / {timetable.maxCredit} 学分
           </span>
         </div>
         {schedule.status && (
@@ -358,7 +358,7 @@ export function CandidateTab({ busy }: { busy: boolean }) {
         )}
         {remaining.length > 0 && !filtered && (
           <section className="candidate-preview">
-            <h3>当前课表 · 待加入候选</h3>
+            <h3>已选课表 · 待加入候选</h3>
             <div className="candidate-table">
               {remaining.map((entry) => (
                 <div className="current-preview-row" key={entry.jxbId || entry.kchId}>

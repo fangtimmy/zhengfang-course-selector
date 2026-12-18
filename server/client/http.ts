@@ -32,7 +32,7 @@ export class Transport {
     ).toString("base64");
     await this.request("/xtgl/login_slogin.html", signal, { language: "zh_CN", yhm: student, mm }, true);
   }
-  async useCookies(input: string, signal: AbortSignal) {
+  useCookies(input: string) {
     const pairs = input
       .replace(/^\s*cookie\s*:/gim, "")
       .split(/[;\n]/)
@@ -44,6 +44,8 @@ export class Transport {
       const path = names.lastIndexOf(names[i]) > i ? "/jwglxt" : "/";
       this.jar.setCookieSync(`${pair}; Path=${path}`, this.baseUrl);
     });
+  }
+  async identity(signal: AbortSignal) {
     const html = await this.request(
       "/xtgl/index_cxYhxxIndex.html?xt=jw&localeKey=zh_CN&gnmkdm=index",
       signal,
