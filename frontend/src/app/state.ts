@@ -89,7 +89,7 @@ const initialState = () => ({
     courseNature: "all",
     nodeStatus: "all",
   },
-  displayWeek: 1,
+  displayWeek: 0,
   enrolling: false,
   timetableVersion: 0,
   activeTab: "home",

@@ -37,6 +37,9 @@ function buildRows<T extends Scheduled>(
       const current = week ? cell.meetings.filter((entry) => entry.weeks.includes(week)) : cell.meetings;
       cell.otherWeek = showOtherWeeks && !current.length && !!cell.meetings.length;
       if (!cell.otherWeek) cell.meetings = current;
+      if (week === 0 && cell.meetings.length > 1) {
+        cell.meetings.sort((a, b) => Math.min(...a.weeks) - Math.min(...b.weeks));
+      }
       if (
         merge &&
         previous &&
@@ -79,13 +82,24 @@ export function WeekGrid<T extends Scheduled>({
     () => buildRows(items, week, showOtherWeeks, merge, periods),
     [items, week, showOtherWeeks, merge, periods],
   );
+  // Allocate extra width only to days that have parallel courses.
+  const dayWidths = weekdayNames.map((_, day) => {
+    const lanes = week ? 1 : Math.max(...rows.map((row) => row[day].meetings.length));
+    return Math.max(74, lanes * 44 + 4);
+  });
+  const minWidth = dayWidths.reduce((total, width) => total + width, 36);
   return (
-    <table className="week-grid" aria-label={week ? `第 ${week} 周课表` : "全学期课表"}>
+    <table
+      className="week-grid"
+      style={{ minWidth }}
+      data-all-weeks={week === 0 || undefined}
+      aria-label={week ? `第 ${week} 周课表` : "全学期课表"}
+    >
       <thead>
         <tr>
           <th scope="col">节次</th>
-          {weekdayNames.map((day) => (
-            <th key={day} scope="col">
+          {weekdayNames.map((day, index) => (
+            <th key={day} scope="col" style={{ width: dayWidths[index] }}>
               {day}
             </th>
           ))}

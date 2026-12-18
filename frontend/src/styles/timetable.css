@@ -6,7 +6,6 @@
 .week-grid {
   width: 100%;
   height: 100%;
-  min-width: 554px;
   table-layout: fixed;
   border-spacing: 0;
   border-collapse: separate;
@@ -82,6 +81,11 @@
   height: 100%;
   gap: 2px;
   padding: 2px;
+}
+
+.week-grid[data-all-weeks] .week-block {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 
 .week-course, .course-dot {

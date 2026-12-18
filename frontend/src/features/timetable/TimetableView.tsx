@@ -367,7 +367,7 @@ export function TimetableView() {
 
   return (
     <div id="tab-timetable" className="flex flex-col flex-1 min-h-0">
-      <div className="flex flex-wrap items-center gap-2 min-h-[34px] py-[3px] px-1.5 bg-card border-b border-border">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 min-h-[34px] py-[3px] px-1.5 bg-card border-b border-border">
         <div className="flex items-center gap-1">
           <Menu
             open={snap.openMenu === "timetable-display-menu"}
