@@ -7,9 +7,11 @@ export function WeekSelect({
   max,
   onChange,
   counts,
+  allWeeksLabel = "全学期",
 }: {
   week: number;
   max: number;
+  allWeeksLabel?: string;
   counts?: { week: number; count: number }[];
   onChange: (week: number) => void;
 }) {
@@ -20,17 +22,17 @@ export function WeekSelect({
         size="icon-xs"
         aria-label="上一周"
         id={counts ? "week-prev" : undefined}
-        disabled={week <= (counts ? 1 : 0)}
+        disabled={week <= 0}
         onClick={() => onChange(week - 1)}
       >
         <ChevronLeft />
       </Button>
       <Select value={week} onValueChange={(value) => onChange(value ?? 0)}>
         <SelectTrigger size="sm" className="w-auto min-w-24" aria-label="查看周次">
-          <SelectValue>{(value) => (value ? `第 ${value} 周` : "全学期")}</SelectValue>
+          <SelectValue>{(value) => (value ? `第 ${value} 周` : allWeeksLabel)}</SelectValue>
         </SelectTrigger>
         <SelectPopup>
-          {!counts && <SelectItem value={0}>全学期</SelectItem>}
+          <SelectItem value={0}>{allWeeksLabel}</SelectItem>
           {Array.from({ length: max }, (_, i) => (
             <SelectItem key={i} value={i + 1}>
               第 {i + 1} 周{" "}

@@ -413,6 +413,7 @@ export function TimetableView() {
           week={snap.displayWeek}
           max={maxWeek}
           counts={weekCounts}
+          allWeeksLabel="全周"
           onChange={(week) => {
             state.displayWeek = week;
             app.timetable.renderTimetable();
