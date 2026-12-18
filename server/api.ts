@@ -325,6 +325,23 @@ export function createApi(session = new Session()) {
     },
     "bulk",
   );
+  get(
+    "/timetables/options",
+    "教务课表的学年、学期和班级选项",
+    z.object({ scope: z.enum(["personal", "class"]), refresh }),
+    (d, p) => session.account.timetables.options(p, d.scope, d.refresh === "1"),
+  );
+  get(
+    "/timetables/query",
+    "教务个人课表，指定 classId 查询班级课表",
+    z.object({
+      year: id.describe("选项中的学年值"),
+      term: id.describe("选项中的学期代码"),
+      classId: id.optional(),
+      refresh,
+    }),
+    (d, p) => session.account.timetables.query(p, d.year, d.term, d.classId, d.refresh === "1"),
+  );
   const changed = () => {
     const { courses, schedule } = session.account;
     schedule.invalidate();

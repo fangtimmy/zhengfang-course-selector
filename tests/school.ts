@@ -50,6 +50,44 @@ export function fixture(legacy?: { student_number: string; password: string }) {
       switch (action) {
         case "index_cxYhxxIndex":
           return new Response('<div class="media-heading">测试</div>');
+        case "xskbcx_cxXskbcxIndex":
+        case "bjkbdy_cxBjkbdyIndex":
+          return new Response(
+            '<select id="xnm"><option value="2026" selected>2026-2027</option></select>' +
+              '<select id="xqm"><option value="3">1</option><option value="12">2</option></select>' +
+              '<select id="bh_id"><option value="">全部</option><option value="B">计算机一班</option></select>',
+          );
+        case "bjkbdy_cxBjkbdyTjkbList": {
+          const form = new URLSearchParams(await request.text());
+          return Response.json({
+            items: [{ bh_id: form.get("bh_id"), xnm: form.get("xnm"), xqm: form.get("xqm"), tjkbzdm: "id" }],
+          });
+        }
+        case "bjkbdy_cxXnxqsfkz":
+          return Response.json(
+            new URLSearchParams(await request.text()).get("xqm") === "12" ? "true" : "false",
+          );
+        case "xskbcx_cxXsgrkb":
+        case "bjkbdy_cxBjKb": {
+          const form = new URLSearchParams(await request.text());
+          const group = action.startsWith("bjkbdy");
+          if (group && form.get("tjkbzdm") !== "id") return new Response("invalid", { status: 400 });
+          return Response.json({
+            xkkg: form.get("xqm") !== "12",
+            kbList: [
+              {
+                kcmc: group ? "数据结构" : "高等数学",
+                xqj: "2",
+                jcs: "3-4",
+                zcd: "1-5周(单),8-12周（双）",
+                xm: "张老师",
+                cdmc: "理学楼 301",
+              },
+            ],
+            sjkList: [group ? { sjkcgs: "课程实践/1周" } : { kcmc: "课程实践", qsjsz: "1周" }],
+            jxhjkcList: [],
+          });
+        }
         case "xsxyqk_cxXsxyqkIndex":
           return new Response(
             '<input id="xh_id" value="mock"><ul><li id="liX" sfmjd="1" jdkcsx="1"><p class="title1" id="pX" sftg="1" yxxf="2" yqzdxf="2">必修课程</p><span id="showKcX"></span></li></ul>',

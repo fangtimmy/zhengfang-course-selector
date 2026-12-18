@@ -2,6 +2,7 @@ import { Accounts } from "./accounts";
 import { Transport } from "./client/http";
 import { Courses } from "./client/courses";
 import { Academic } from "./client/academic";
+import { Timetables } from "./client/timetables";
 import { Workspace } from "./schedule/workspace";
 import { Events } from "./events";
 import { ApiError, JobQueue, type Progress } from "./jobs";
@@ -22,6 +23,7 @@ interface Account {
   student: string;
   courses: Courses;
   academic: Academic;
+  timetables: Timetables;
   schedule: Workspace;
 }
 
@@ -158,6 +160,7 @@ export class Session {
       student,
       courses,
       academic: new Academic(http, student),
+      timetables: new Timetables(http),
       schedule: new Workspace(courses),
     };
     this.sessions.get(id)?.schedule.invalidate();

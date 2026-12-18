@@ -62,6 +62,7 @@ const timetable = z.object({
   stale: z.boolean().describe("为 true 时先用 refresh=1 刷新课表，再继续选退课"),
 });
 const categories = z.object({ items: z.array(category) });
+const options = z.array(z.object({ value: text, label: text }));
 const accounts = z.object({
   sessionId: text,
   activeAccountId: text.nullable(),
@@ -131,6 +132,33 @@ export const responses: Record<string, z.ZodType> = {
   "/categories": categories,
   "/tree/state": categories,
   "/timetable": timetable,
+  "/timetables/options": z.object({
+    years: options,
+    terms: options,
+    classes: options,
+    year: text,
+    term: text,
+  }),
+  "/timetables/query": z.object({
+    className: text,
+    entries: z.array(
+      z.object({
+        name: text,
+        courseCode: text,
+        section: text,
+        location: text,
+        teacher: text,
+        credits: text,
+        weeks: text,
+        periods: text,
+        day: integer.nullable(),
+        slots: z
+          .array(z.tuple([integer, integer, integer]))
+          .describe("周次、星期、节次，未排时间的课程为空数组"),
+        notes: text,
+      }),
+    ),
+  }),
   "/classes": course.extend({ classes: z.array(teachingClass), loadedAt: integer }),
   "/courses/search": z.object({
     categoryId: integer,
