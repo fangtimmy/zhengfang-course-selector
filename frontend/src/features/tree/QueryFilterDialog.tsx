@@ -296,7 +296,7 @@ export function QueryFilterDialog({
         onClick={() => handleOpenChange(true)}
       >
         <Search aria-hidden="true" />
-        {`查询(${queryConditionCount()})`}
+        {`教务查询(${queryConditionCount()})`}
       </Button>
       <DialogPopup className="course-filter-dialog">
         <DialogHeader>

@@ -336,7 +336,7 @@ export function WorkspaceTabs() {
               <InputGroupInput
                 id="course-result-filter"
                 type="search"
-                placeholder="筛选"
+                placeholder="筛选已加载课程"
                 {...resultFilter}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") applyResultFilter("");
