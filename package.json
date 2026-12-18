@@ -3,7 +3,7 @@
     "start": "bun server/index.ts",
     "dev": "bun frontend/dev.ts",
     "build": "bun frontend/build.ts",
-    "bundle": "bun server/bundle.ts",
+    "bundle": "bun x bun@1.4.5-canary.20261216.1 server/bundle.ts",
     "check": "bun run typecheck && bun frontend/build.ts --check",
     "typecheck": "bun --bun tsc --noEmit",
     "test": "bun test"

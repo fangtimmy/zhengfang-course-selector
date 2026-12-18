@@ -3,8 +3,6 @@ import { join } from "node:path";
 import "../frontend/build";
 import { swaggerFiles } from "./index";
 
-// Stable Bun 1.4.5 doesn't ship the experimental AOT compiler yet.
-const compiler = "bun@1.4.5-canary.20261216.1";
 const output = process.platform === "win32" ? "build/jwxt.exe" : "build/jwxt";
 mkdirSync("build", { recursive: true });
 using temp = mkdtempDisposableSync("build/compile-");
@@ -22,22 +20,50 @@ for (const name of swaggerFiles) {
   await embed("docs/" + name, Bun.resolveSync("swagger-ui-dist/" + name, import.meta.dir));
 }
 
-const child = Bun.spawn(
-  [
-    process.execPath,
-    "x",
-    compiler,
-    "compile",
-    "--trim",
-    "--no-compile-function-source",
-    "--disallow-code-generation-from-strings=strict",
-    "--minify",
-    "--asset=" + assets,
-    "--entry-naming=[name].[ext]",
-    "server/index.ts",
-    "server/schedule/worker.ts",
-    "--outfile=" + output,
-  ],
-  { stdout: "inherit", stderr: "inherit" },
-);
-process.exitCode = await child.exited;
+// Hono's dynamic request access makes automatic trimming retain unused Bun APIs.
+const compile = {
+  aot: true,
+  outfile: output,
+  assets: [assets],
+  autoloadDotenv: false,
+  autoloadBunfig: false,
+  functionSource: false,
+  disallowCodeGenerationFromStrings: "strict" as const,
+  trim: {
+    remove: [
+      "interpreter",
+      "bundler",
+      "test",
+      "shell",
+      "spawn",
+      "native-code",
+      "webassembly",
+      "inspector",
+      "profiler",
+      "node-vm",
+      "sqlite",
+      "sql",
+      "redis",
+      "s3",
+      "webview",
+      "image",
+      "archive",
+      "html-rewriter",
+      "websocket",
+      "udp",
+      "http3",
+      "temporal",
+      "markdown",
+      "password",
+      "cron",
+    ],
+  },
+};
+await Bun.build({
+  target: "bun",
+  entrypoints: ["server/index.ts", "server/schedule/worker.ts"],
+  minify: true,
+  naming: { entry: "[name].[ext]" },
+  compile,
+});
+console.log(output, (Bun.file(output).size / 1e6).toFixed(2), "MB");

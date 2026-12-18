@@ -30,7 +30,9 @@ bun run start
 
 ### 单文件打包
 
-安装依赖后运行 `bun run bundle`。构建脚本首次运行时会通过 `bun x` 获取固定版本的 Bun Canary，再用实验性的 `bun compile --trim` 编译当前平台的可执行文件。前端、Swagger UI 和排课 Worker 都包含在文件中。
+安装依赖后运行 `bun run bundle`。构建脚本通过 `bun x` 获取固定版本的 Bun Canary，使用实验性的 AOT 编译和 `compile.trim.remove` 裁剪运行时。前端、Swagger UI 和排课 Worker 都包含在文件中。
+
+Bun AOT 只支持在目标操作系统和 CPU 架构上编译。发布多个平台的版本时，在对应环境中分别安装依赖和打包。调整裁剪配置后，用生成的程序验证登录、教务查询和排课。
 
 将 `build/jwxt`（Windows 为 `build/jwxt.exe`）复制到相同系统和架构的机器，在可写目录中运行。目标机器只需这个文件。应用会将保存的账号和教务地址写入运行目录的 `.jwxt_credentials.json`。
 
