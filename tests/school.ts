@@ -1,5 +1,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createApp } from "../server/index";
 import { createApi } from "../server/api";
 import { Session } from "../server/session";
@@ -134,7 +136,7 @@ export function fixture(legacy?: { student_number: string; password: string }) {
       }
     },
   });
-  const credentialsFile = "/tmp/jwxt-test-" + crypto.randomUUID();
+  const credentialsFile = join(tmpdir(), "jwxt-test-" + crypto.randomUUID());
   if (legacy)
     writeFileSync(credentialsFile, JSON.stringify({ ...legacy, baseUrl: school.url.origin }), {
       mode: 0o600,
