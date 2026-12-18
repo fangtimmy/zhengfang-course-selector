@@ -3,6 +3,7 @@
     "start": "bun server/index.ts",
     "dev": "bun frontend/dev.ts",
     "build": "bun frontend/build.ts",
+    "bundle": "bun server/bundle.ts",
     "check": "bun run typecheck && bun frontend/build.ts --check",
     "typecheck": "bun --bun tsc --noEmit",
     "test": "bun test"

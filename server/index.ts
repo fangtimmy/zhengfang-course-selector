@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { createApi } from "./api";
 
+export const swaggerFiles = ["swagger-ui.css", "swagger-ui-bundle.js"];
+
 export function createApp(runtime = createApi()) {
   const app = new Hono();
   app.use("/api/*", async (c, next) => {
@@ -14,17 +16,32 @@ export function createApp(runtime = createApi()) {
   app.route("/api/v1", runtime.api);
   app.route("/api", runtime.api);
   app.get("/openapi.json", (c) => c.json(runtime.spec));
-  for (const file of ["swagger-ui.css", "swagger-ui-bundle.js"]) {
-    const asset = Bun.file(Bun.resolveSync("swagger-ui-dist/" + file, import.meta.dir));
-    app.get("/docs/" + file, () => new Response(asset));
-  }
   app.get("/docs", (c) =>
     c.html(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="icon" href="data:,"><title>正方教务 API</title>
     <link rel="stylesheet" href="/docs/swagger-ui.css"><div id="api"></div>
     <script src="/docs/swagger-ui-bundle.js"></script>
     <script>SwaggerUIBundle({url:'/openapi.json',dom_id:'#api',validatorUrl:null,docExpansion:'list',filter:true})</script></html>`),
   );
-  app.use("/*", serveStatic({ root: "./dist" }));
+  if (Bun.embeddedFiles.length) {
+    for (const file of Bun.embeddedFiles) {
+      const name = (file as File).name.replaceAll("\\", "/");
+      const route = name.match(/(?:^|\/)public(\/.+)$/)?.[1];
+      if (!route) continue;
+      let asset: Blob | undefined;
+      const serve = async () => {
+        asset ??= new Blob([Bun.gunzipSync(await file.bytes())], { type: file.type });
+        return new Response(asset);
+      };
+      app.get(route, serve);
+      if (route === "/index.html") app.get("/", serve);
+    }
+  } else {
+    for (const file of swaggerFiles) {
+      const asset = Bun.file(Bun.resolveSync("swagger-ui-dist/" + file, import.meta.dir));
+      app.get("/docs/" + file, () => new Response(asset));
+    }
+    app.use("/*", serveStatic({ root: "./dist" }));
+  }
   return app;
 }
 if (import.meta.main) {
