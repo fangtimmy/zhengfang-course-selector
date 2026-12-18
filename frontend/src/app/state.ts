@@ -120,7 +120,7 @@ const initialState = () => ({
   rawPreviewVisible: true,
   rawTab: "preview",
   rawPreviewSrcdoc: "",
-  logFilterType: "all" as "all" | LogEntry["type"],
+  logFilterType: "request" as "all" | LogEntry["type"],
   logItems: [] as LogEntry[],
   logDetailKey: null as string | null,
 });

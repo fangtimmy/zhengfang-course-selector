@@ -7,7 +7,7 @@ import { Button } from "../../components/ui/button";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "../../components/ui/select";
 import { PanelHeader } from "../../components/Panel";
 import type { LogEntry } from "../../app/types";
-import { logEntryKey, logTypes, requestLabel, formatDuration } from "./logs";
+import { logEntryKey, logTypes, formatDuration } from "./logs";
 
 const filters = { all: "全部", ...logTypes };
 
@@ -17,8 +17,9 @@ const LogRow = memo(function LogRow({ item }: { item: LogEntry }) {
   const pending = item.phase === "start";
   const failed = item.level === "error" || (request && !pending && (!item.status || item.status >= 400));
   const tone = failed ? "error" : pending ? "pending" : item.level;
-  const title = request ? requestLabel(item) : item.message;
-  const hint = request ? [item.method, item.path].filter(Boolean).join(" ") : item.message;
+  const path = item.path || item.message;
+  const split = Math.max(0, path.lastIndexOf("/"));
+  const hint = request ? [item.method, path].filter(Boolean).join(" ") : item.message;
   const status = pending ? "等待中" : item.status || "失败";
   return (
     <button
@@ -31,15 +32,23 @@ const LogRow = memo(function LogRow({ item }: { item: LogEntry }) {
       onClick={() => app.logs.openLogDetail(logEntryKey(item))}
     >
       <time>{item.timestamp}</time>
-      {request && <span className="log-method">{item.method}</span>}
-      <span className="log-message">{title}</span>
       {request ? (
         <>
+          <span className="log-method" data-method={item.method}>
+            {item.method}
+          </span>
+          <code className="log-path">
+            <span className="log-dir">{path.slice(0, split)}</span>
+            <span className="log-endpoint">{path.slice(split)}</span>
+          </code>
           <span className="log-status">{status}</span>
           <span className="log-duration">{formatDuration(item.ms)}</span>
         </>
       ) : (
-        <span className="log-kind">{logTypes[item.type]}</span>
+        <>
+          <span className="log-message">{item.message}</span>
+          <span className="log-kind">{logTypes[item.type]}</span>
+        </>
       )}
     </button>
   );
