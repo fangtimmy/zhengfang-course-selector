@@ -147,13 +147,29 @@ export function teachingClass(row: Row, detail: Row = {}, index = 1) {
   };
 }
 export type TeachingClass = ReturnType<typeof teachingClass>;
+export function matchingCategories(row: Row, categories: Category[]) {
+  let matches: Category[] = [];
+  for (const [key, value] of [
+    ["xkkzId", row.xkkz_id],
+    ["kklxdm", row.kklxdm],
+    ["name", row.kklxmc],
+  ] as const) {
+    const hint = String(value ?? "").trim();
+    if (!hint) continue;
+    const narrowed = (matches.length ? matches : categories).filter((c) => c[key] === hint);
+    if (narrowed.length === 1) return narrowed;
+    if (narrowed.length) matches = narrowed;
+  }
+  return matches;
+}
 export function timetable(rows: Row[], fields: Fields, categories: Category[]) {
   const entries = rows.map((row) => {
     const cls = teachingClass(row);
+    const matches = matchingCategories(row, categories);
     return {
       ...cls,
       name: cls.courseName,
-      categoryId: categories.find((c) => c.name === row.kklxmc)?.id ?? null,
+      categoryId: matches.length === 1 ? matches[0].id : null,
       cxbj: String(row.cxbj ?? "0"),
       kklxmc: String(row.kklxmc ?? ""),
       zixf: String(row.zixf ?? "0"),

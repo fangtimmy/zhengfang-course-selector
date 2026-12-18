@@ -100,28 +100,24 @@ export class Workspace {
     const entries = body.fromTimetable
       ? this.courses.table.entries.filter((e) => !body.statuses || body.statuses.includes(status(e)))
       : [];
-    const unresolved = new Map(
-      entries.map((e) => [e.kchId, { kchId: e.kchId, courseName: e.name, categoryId: e.categoryId }]),
-    );
+    const courses = new Map<string, (typeof entries)[number]>();
+    for (const entry of entries) {
+      if (courses.get(entry.kchId)?.categoryId == null) courses.set(entry.kchId, entry);
+    }
     const items = [...(body.items || []), ...(body.selection?.includes || [])];
-    for (const entry of unresolved.values()) {
-      const categoryId = this.courses.knownCategory(entry.kchId, entry.categoryId);
-      if (categoryId == null) continue;
-      items.push({ categoryId, kchId: entry.kchId });
-      unresolved.delete(entry.kchId);
-    }
-    if (unresolved.size) {
-      const categories = this.courses.categories.filter((c) =>
-        [...unresolved.values()].some((e) => e.categoryId == null || e.categoryId === c.id),
-      );
-      for await (const course of this.courses.all(p, categories)) {
-        const target = unresolved.get(course.kchId);
-        if (!target || (target.categoryId != null && target.categoryId !== course.categoryId)) continue;
-        unresolved.delete(course.kchId);
-        items.push(course);
-        if (!unresolved.size) break;
+    const unresolved = [];
+    let processed = 0;
+    for (const entry of courses.values()) {
+      p.report(entry.name || entry.kchId, processed, courses.size);
+      const categoryId = await this.courses.resolveCategory(p, entry);
+      if (categoryId == null) {
+        unresolved.push({ kchId: entry.kchId, courseName: entry.name, categoryId: entry.categoryId });
+      } else {
+        items.push({ categoryId, kchId: entry.kchId });
       }
+      processed++;
     }
+    p.signal.throwIfAborted();
     const pending = new Map<string, Choice>();
     for (const item of items) {
       const { categoryId, kchId } = item;
@@ -149,7 +145,7 @@ export class Workspace {
     return {
       added,
       updated: pending.size - added,
-      unresolved: [...unresolved.values()],
+      unresolved,
       state: this.state(),
     };
   }

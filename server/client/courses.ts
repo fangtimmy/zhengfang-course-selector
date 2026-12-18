@@ -4,6 +4,7 @@ import {
   credit,
   details,
   inputs,
+  matchingCategories,
   parseCategories,
   teachingClass,
   timetable,
@@ -87,6 +88,7 @@ export class Courses {
     return this.snapshot;
   }
   private pages = new Map<string, Page>();
+  private timetableCourses = new Map<string, Course>();
   private rows = new Map<string, Row[]>();
   private metadata = new Map<string, unknown>();
   readonly sections = new Map<string, { classes: TeachingClass[]; loadedAt: number }>();
@@ -118,6 +120,12 @@ export class Courses {
     this.fields = f;
     this.categories = parsed.items;
     this.rows.clear();
+    this.timetableCourses.clear();
+    if (this.snapshot) {
+      const rows = this.snapshot.entries.map((entry) => entry.rawData);
+      const { entries } = timetable(rows, f, this.categories);
+      this.snapshot = { ...this.snapshot, entries };
+    }
     this.sections.clear();
     this.pages.clear();
     this.metadata.clear();
@@ -180,9 +188,26 @@ export class Courses {
     };
   }
   info(id: number, kchId: string) {
-    const rows = this.rows.get(courseKey(id, kchId));
-    if (!rows) throw new ApiError("请先加载课程列表");
-    return summary(id, kchId, rows);
+    const key = courseKey(id, kchId);
+    const rows = this.rows.get(key);
+    if (rows) return summary(id, kchId, rows);
+
+    // Retain course metadata across a withdrawal without treating the selected section as the full list.
+    const entry = this.snapshot?.entries.find((e) => e.categoryId === id && e.kchId === kchId);
+    if (entry && kchId) {
+      this.timetableCourses.set(key, {
+        categoryId: id,
+        kchId,
+        courseNo: kchId,
+        courseName: entry.name || kchId,
+        creditValue: entry.creditValue,
+        creditText: entry.creditText,
+        classCount: 0,
+      });
+    }
+    const course = this.timetableCourses.get(key);
+    if (!course) throw new ApiError("请先加载课程列表");
+    return { ...course, classCount: this.sections.get(key)?.classes.length ?? 0 };
   }
   async page(signal: AbortSignal, id: number, page: number, filters: Filters = {}, refresh = false) {
     const params = filterFields(filters);
@@ -233,7 +258,7 @@ export class Courses {
     const key = courseKey(id, kchId);
     const course = this.info(id, kchId);
     const cached = this.sections.get(key);
-    if (cached && !refresh) return { ...course, ...cached };
+    if (cached && !refresh) return { ...course, ...cached, classCount: cached.classes.length };
     const body = {
       ...this.base(id),
       kkbk: "0",
@@ -246,7 +271,7 @@ export class Courses {
     };
     const list = await this.http.json<Row[]>(path("jk_cxJxbWithKchZzxkYzb"), signal, body);
     if (!Array.isArray(list)) throw new ApiError("教学班数据格式异常", "parse_error", 502);
-    const rows = this.rows.get(key)!;
+    const rows = this.rows.get(key) ?? [];
     const byId = new Map(rows.filter((r) => r.jxb_id).map((r) => [r.jxb_id, r]));
     const classes = list
       .map((r, i) => {
@@ -256,7 +281,7 @@ export class Courses {
       .sort((a, b) => +b.capacity - +b.selectedCount - (+a.capacity - +a.selectedCount));
     const result = { classes, loadedAt: Date.now() };
     this.sections.set(key, result);
-    return { ...course, ...result };
+    return { ...course, ...result, classCount: classes.length };
   }
   async change(
     p: Progress,
@@ -390,13 +415,24 @@ export class Courses {
     this.metadata.set(key, response);
     return response;
   }
-  knownCategory(kchId: string, categoryId: number | null) {
-    return this.categories.find(
-      (c) => (categoryId == null || categoryId === c.id) && this.rows.has(courseKey(c.id, kchId)),
-    )?.id;
+  async resolveCategory(p: Progress, entry: Timetable["entries"][number]) {
+    const { kchId, categoryId } = entry;
+    if (!kchId) return;
+    if (categoryId != null) return categoryId;
+    const matches = matchingCategories(entry.rawData, this.categories);
+    const categories = matches.length ? matches : this.categories;
+    const cached = categories.find((c) => this.rows.has(courseKey(c.id, kchId)));
+    if (cached) return cached.id;
+
+    const keyword = String(entry.rawData.kch ?? "").trim() || entry.name.trim() || kchId;
+    for (const category of categories) {
+      await p.checkpoint();
+      const page = await this.page(p.signal, category.id, 1, { keyword });
+      if (page.courses.some((course) => course.kchId === kchId)) return category.id;
+    }
   }
-  async *all(p: Progress, categories = this.categories) {
-    for (const cat of categories) {
+  private async *all(p: Progress) {
+    for (const cat of this.categories) {
       let page = 1;
       const seen = new Set<string>();
       const pages = new Set<string>();

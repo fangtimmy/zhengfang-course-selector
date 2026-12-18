@@ -6,6 +6,7 @@ import { Session } from "../server/session";
 
 export function fixture(legacy?: { student_number: string; password: string }) {
   const requests: string[] = [];
+  const searches: URLSearchParams[] = [];
   const options = {
     delay: 0,
     submit: "ok",
@@ -13,6 +14,7 @@ export function fixture(legacy?: { student_number: string; password: string }) {
     tableFailure: false,
     expired: false,
     closed: false,
+    timetable: [] as Record<string, string>[],
   };
   const course = { kch_id: "M", kcmc: "高等数学", xf: "2.0", jxb_id: "A", yxzrs: "2" };
   const section = {
@@ -103,8 +105,9 @@ export function fixture(legacy?: { student_number: string; password: string }) {
         case "zzxkyzb_cxZzxkYzbChoosedDisplay":
           return options.tableFailure
             ? new Response("busy", { status: 503 })
-            : Response.json(selected.has(cookie) ? [section] : []);
+            : Response.json(selected.has(cookie) ? [section] : options.timetable);
         case "zzxkyzb_cxZzxkYzbPartDisplay":
+          searches.push(new URLSearchParams(await request.text()));
           return Response.json({ tmpList: [course] });
         case "zzxkyzbjk_cxJxbWithKchZzxkYzb":
           return Response.json(
@@ -154,6 +157,7 @@ export function fixture(legacy?: { student_number: string; password: string }) {
   const login = () => run("/login/cookie", { baseUrl, cookies: "sid=mock" });
   return {
     requests,
+    searches,
     options,
     session,
     credentialsFile,

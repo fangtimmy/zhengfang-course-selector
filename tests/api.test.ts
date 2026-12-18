@@ -105,6 +105,48 @@ test("explicit refresh and cancellation also work for empty results", async () =
   expect(task.status).toBe("cancelled");
 });
 
+test("import uses the selected timetable directly and fetches sections only on demand", async () => {
+  using f = fixture();
+  await f.login();
+  const selected = { kch_id: "M", kcmc: "高等数学", xf: "2.0", xkkz_id: "x", do_jxb_id: "D" };
+  f.options.timetable = [selected, { ...selected, xkkz_id: "" }];
+  await f.run("/timetable");
+  const before = f.requests.length;
+  const body = { fromTimetable: true };
+  const result = await f.run("/schedule/candidates", body);
+  expect(result).toMatchObject({ added: 1, unresolved: [] });
+  expect(result.state.candidates[0]).toMatchObject({
+    ...item,
+    courseName: "高等数学",
+    credits: 2,
+    classesLoaded: false,
+  });
+  expect((await f.run("/schedule/candidates", body)).updated).toBe(1);
+  expect(f.requests).toHaveLength(before);
+  expect((await f.run("/schedule/load", {})).loaded).toBe(1);
+  expect((await f.run(classes)).classCount).toBe(2);
+  expect((await f.run("/schedule/solve", {})).totalFamilies).toBe(2);
+  expect(f.requests.slice(before)).toEqual(["zzxkyzbjk_cxJxbWithKchZzxkYzb"]);
+});
+
+test("unknown categories use a scoped search and reject same-name courses with a different ID", async () => {
+  using f = fixture();
+  await f.login();
+  f.options.timetable = [
+    { kch_id: "other", kcmc: "高等数学" },
+    { kch_id: "M", kcmc: "高等数学" },
+  ];
+  const body = { fromTimetable: true };
+  const result = await f.run("/schedule/candidates", body);
+  expect(result.added).toBe(1);
+  expect(result.unresolved).toEqual([{ kchId: "other", courseName: "高等数学", categoryId: null }]);
+  expect(result.state.candidates[0]).toMatchObject(item);
+  await f.run("/schedule/candidates", body);
+  expect(f.searches).toHaveLength(1);
+  expect(f.searches[0].get("filter_list[0]")).toBe("高等数学");
+  expect(f.searches[0].get("kspage")).toBe("1");
+});
+
 test("one submit and one sync, cached import, no refresh on rejection or retry on uncertainty", async () => {
   using f = fixture();
   const { run, requests, api, options } = f;
