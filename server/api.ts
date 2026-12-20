@@ -5,6 +5,7 @@ import { Session } from "./session";
 import { ApiError, type Progress, type Priority } from "./jobs";
 import { ruleDocument } from "./schedule/rules";
 import { Workspace } from "./schedule/workspace";
+import { buildCalendar, weekOneMonday } from "./calendar";
 
 const id = z.string().trim().min(1);
 const categoryId = z.coerce.number().int().nonnegative();
@@ -353,6 +354,42 @@ export function createApi(session = new Session()) {
     if (d.refresh === "1") changed();
     return table;
   });
+  api.get("/timetable.ics", async (c) => {
+    if ((c.req.header("X-Session-Id") ?? session.id) !== session.id)
+      throw new ApiError("当前账号已切换，请重新获取会话", "session_changed", 409);
+    const start = weekOneMonday(c.req.query("start"));
+    const { courses, student } = session.account;
+    const table = await courses.loadTable({
+      signal: c.req.raw.signal,
+      report: () => {},
+      checkpoint: async () => {},
+    });
+    return new Response(buildCalendar(table.entries, { start, student }), {
+      headers: {
+        "Content-Type": "text/calendar; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="timetable.ics"',
+        "Cache-Control": "no-store",
+      },
+    });
+  });
+  paths["/timetable.ics"] = {
+    get: {
+      summary: "导出已选课表为 iCalendar，start 为第 1 周周一（YYYY-MM-DD），可通过 webcal:// 订阅",
+      parameters: [
+        {
+          name: "start",
+          in: "query",
+          required: true,
+          description: "第 1 周周一，例如 2027-02-22",
+          schema: { type: "string", format: "date" },
+        },
+      ],
+      responses: {
+        200: { description: "iCalendar 文件", content: { "text/calendar": { schema: { type: "string" } } } },
+        default: errorResponse,
+      },
+    },
+  };
   for (const action of ["choose", "withdraw"] as const) {
     post(
       "/" + action,
