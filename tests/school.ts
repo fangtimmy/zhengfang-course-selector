@@ -17,6 +17,7 @@ export function fixture(legacy?: { student_number: string; password: string }) {
     expired: false,
     closed: false,
     timetable: [] as Record<string, string>[],
+    textbooks: [] as Record<string, string>[],
   };
   const course = { kch_id: "M", kcmc: "高等数学", xf: "2.0", jxb_id: "A", yxzrs: "2" };
   const section = {
@@ -108,6 +109,14 @@ export function fixture(legacy?: { student_number: string; password: string }) {
           return options.tableFailure
             ? new Response("busy", { status: 503 })
             : Response.json(selected.has(cookie) ? [section] : options.timetable);
+        case "tjxkyzb_cxXkResultTjxkYzb": {
+          if (new URL(request.url).searchParams.has("layout"))
+            return new Response(
+              '<select id="xkxnm"><option value="2026" selected>2026-2027</option></select>' +
+                '<select id="xkxqm"><option value="3" selected>1</option><option value="12">2</option></select>',
+            );
+          return Response.json({ items: options.textbooks, totalResult: options.textbooks.length });
+        }
         case "zzxkyzb_cxZzxkYzbPartDisplay":
           searches.push(new URLSearchParams(await request.text()));
           return Response.json({ tmpList: [course] });

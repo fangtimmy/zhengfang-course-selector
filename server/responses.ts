@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sourceSchema } from "./client/course-query";
 
 const text = z.string();
 const integer = z.number().int();
@@ -132,7 +133,9 @@ export const responses: Record<string, z.ZodType> = {
   "/categories": categories,
   "/tree/state": categories,
   "/timetable": timetable,
+  "/timetables/sources": z.array(z.object({ value: sourceSchema, label: text })),
   "/timetables/options": z.object({
+    source: sourceSchema,
     years: options,
     terms: options,
     classes: options,

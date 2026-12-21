@@ -95,6 +95,7 @@ export function parseTimetable(data: Payload) {
   if (!Array.isArray(kbList) || !Array.isArray(sjkList) || !Array.isArray(jxhjkcList))
     throw new ApiError("教务课表格式异常", "parse_error", 502);
   return {
+    updatedAt: Date.now(),
     className: read(data.xsxx || {}, "BJMC"),
     entries: [...kbList, ...sjkList, ...jxhjkcList].map(meeting),
   };

@@ -5,6 +5,7 @@ import { Session } from "./session";
 import { ApiError, type Progress, type Priority } from "./jobs";
 import { ruleDocument } from "./schedule/rules";
 import { Workspace } from "./schedule/workspace";
+import { sources, sourceSchema, querySchema, resultSchema } from "./client/course-query";
 
 const id = z.string().trim().min(1);
 const categoryId = z.coerce.number().int().nonnegative();
@@ -51,6 +52,7 @@ export function createApi(session = new Session()) {
   const api = new Hono();
   const { queue, events } = session;
   const models: Record<string, z.ZodType> = {
+    "post /timetables/query": resultSchema,
     ...responseModels,
     "/jobs": z.object({ items: z.array(jobSchema) }),
     "/jobs/{id}": jobSchema,
@@ -60,7 +62,7 @@ export function createApi(session = new Session()) {
     const problem = error instanceof ApiError ? error : new ApiError(error.message, "upstream_error", 502);
     return c.json({ error: problem.message, code: problem.code }, problem.status as 400);
   });
-  function endpoint<S extends z.ZodObject>(
+  function endpoint<S extends z.ZodType>(
     method: "get" | "post" | "delete",
     path: string,
     name: string,
@@ -79,7 +81,7 @@ export function createApi(session = new Session()) {
           required: doc.required?.includes(key),
         }));
     const queued = priority !== "local";
-    const model: z.ZodType = models[path];
+    const model = models[method + " " + path] ?? models[path];
     const responses = {
       200: { description: "执行结果", content: json(z.toJSONSchema(model)) },
       ...(queued ? { 202: taskResponse } : {}),
@@ -103,7 +105,7 @@ export function createApi(session = new Session()) {
           : []),
       ],
       responses,
-      ...(body ? { requestBody: { required: !!doc.required?.length, content: json(doc) } } : {}),
+      ...(body ? { requestBody: { required: !!doc.required?.length || !!doc.oneOf || !!doc.anyOf, content: json(doc) } } : {}),
     };
     paths[path] = { ...paths[path], [method]: operation };
     const handler = async (c: Context) => {
@@ -123,9 +125,10 @@ export function createApi(session = new Session()) {
       if (!parsed.success)
         throw new ApiError(parsed.error.issues.map((e) => e.path.join(".") + " " + e.message).join("，"));
       const data = parsed.data;
+      const requestData = data as Record<string, unknown>;
       const snapshot =
         (path === "/schedule/state" && session.snapshot) ||
-        (parsed.data.refresh === "0" &&
+        (requestData.refresh === "0" &&
           ((path === "/timetable" && session.snapshot) ||
             (path === "/categories" && session.account.courses.categories.length)));
       if (priority === "local" || snapshot)
@@ -171,7 +174,7 @@ export function createApi(session = new Session()) {
     run: (data: z.output<S>, p: Progress) => unknown,
     priority: Priority | "local" = "normal",
   ) => endpoint("get", path, name, schema, run, priority);
-  const post = <S extends z.ZodObject>(
+  const post = <S extends z.ZodType>(
     path: string,
     name: string,
     schema: S,
@@ -325,11 +328,30 @@ export function createApi(session = new Session()) {
     },
     "bulk",
   );
+  get("/timetables/sources", "课表数据源", empty, () => sources, "local");
   get(
     "/timetables/options",
-    "教务课表的学年、学期和班级选项",
-    z.object({ scope: z.enum(["personal", "class"]), refresh }),
-    (d, p) => session.account.timetables.options(p, d.scope, d.refresh === "1"),
+    "按来源读取课表选项",
+    z.object({ source: sourceSchema.optional(), scope: z.enum(["personal", "class"]).optional(), refresh }),
+    (d, p) => {
+      const source = d.source ?? d.scope;
+      if (!source) throw new ApiError("请选择课表来源");
+      return session.account.courseQuery.options(p, source, d.refresh === "1");
+    },
+  );
+  post(
+    "/timetables/query",
+    "查询课表。选课时课表省略学期读取当前选课，指定学期只读查询",
+    querySchema,
+    async (d, p) => {
+      const account = session.account;
+      const previous = account.courses.snapshot;
+      const result = await account.courseQuery.query(p, d);
+      p.signal.throwIfAborted();
+      if (result.capabilities.enrollment && account.courses.snapshot !== previous) changed();
+      return result;
+    },
+    "bulk",
   );
   get(
     "/timetables/query",

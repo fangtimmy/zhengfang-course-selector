@@ -248,6 +248,52 @@ test("academic tree loads nodes on demand and reuses them until account change",
   expect((await f.api("/academic-node-courses?node_id=X")).status).toBe(400);
 });
 
+test("all timetable sources share one course model and retain mixed and read-only results", async () => {
+  using f = fixture();
+  await f.login();
+  const path = "/timetables/query";
+  const semester = { year: "2026", term: "3" };
+  expect(await f.run("/timetables/sources")).toHaveLength(5);
+  const spec = await (await f.app.request("/openapi.json")).json();
+  expect(spec.paths[path].post.requestBody.required).toBe(true);
+  expect(spec.paths[path].get).toBeDefined();
+  expect((await f.api(path, { source: "class", ...semester })).status).toBe(400);
+  expect((await f.api(path, { source: "selected", year: "2026" })).status).toBe(400);
+  const personal = await f.run(path, { source: "personal", ...semester });
+  expect(personal.capabilities.grid).toBe(true);
+  expect(personal.courses[0].meetings).toMatchObject([{ weekday: 2, periods: [3,4], weeks: [1,3,5,8,10,12] }]);
+  expect(personal.courses[1]).toMatchObject({ name: "课程实践", meetings: [] });
+  const group = await f.run(path, { source: "class", ...semester, classId: "B" });
+  expect(group.summary.className).toBe("计算机一班");
+  expect(group.courses[0].status.domain).toBe("class");
+  const academic = await f.run(path, { source: "academic" });
+  expect(academic.courses[0]).toMatchObject({ name: "高等数学", status: { code: "passed" }, meetings: [] });
+  expect(academic.capabilities.grid).toBe(false);
+  expect(f.requests.some((action) => action.startsWith("zzxkyzb"))).toBe(false);
+  f.options.closed = true;
+  f.options.timetable = [{ kch_id: "M", kcmc: "高等数学", xf: "2", do_jxb_id: "D", sxbj: "0",
+    sksj: "星期一第1-2节{1-16周}, 星期一第5-6节{9-16周}" }];
+  const readonly = await f.run(path, { source: "selected" });
+  expect(readonly.summary).toMatchObject({ count: 1, credits: 2 });
+  expect(readonly.courses[0].meetings).toHaveLength(2);
+  expect(readonly.courses[0]).toMatchObject({ status: { label: "待筛选" }, actions: [] });
+  expect((await f.run("/bootstrap")).timetable).toBeNull();
+  expect(f.requests.some((action) => action.startsWith("tjxkyzb"))).toBe(false);
+  expect(await f.run("/timetables/options?source=textbooks")).toMatchObject(semester);
+  f.options.textbooks = [{ kcmc: "高等数学", jcxx: "高等数学/同济大学/高等教育出版社/第八版", zdzt: "已订", jsxx: "1/张老师/讲师" }];
+  const books = await f.run(path, { source: "textbooks", ...semester });
+  expect(books.courses[0]).toMatchObject({ teachers: ["张老师"], meetings: [], details: { 作者: "同济大学", 版次: "第八版" }, status: { label: "已订" } });
+  expect(books.summary.credits).toBeNull();
+  f.options.closed = false;
+  const active = await f.run(path, { source: "selected", refresh: true });
+  expect(active.courses[0].actions).toEqual([{ type: "withdraw", kchId: "M", doJxbId: "D" }]);
+  f.options.timetable[0].sfktk = "0";
+  const restricted = await f.run(path, { source: "selected", refresh: true });
+  expect(restricted.courses[0].actions).toEqual([]);
+  expect((await f.api("/withdraw", { kchId: "M", doJxbId: "D" })).status).toBe(403);
+  expect(f.requests.some((name) => name.includes("tuik"))).toBe(false);
+});
+
 test("schedule honors hard time restrictions without making an enrollment request", async () => {
   using f = fixture();
   await f.login();

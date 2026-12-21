@@ -3,6 +3,8 @@ import { Transport } from "./client/http";
 import { Courses } from "./client/courses";
 import { Academic } from "./client/academic";
 import { Timetables } from "./client/timetables";
+import { Textbooks } from "./client/textbooks";
+import { CourseQuery } from "./client/course-query";
 import { Workspace } from "./schedule/workspace";
 import { Events } from "./events";
 import { ApiError, JobQueue, type Progress } from "./jobs";
@@ -24,6 +26,7 @@ interface Account {
   courses: Courses;
   academic: Academic;
   timetables: Timetables;
+  courseQuery: CourseQuery;
   schedule: Workspace;
 }
 
@@ -155,12 +158,16 @@ export class Session {
       baseUrl,
       remember ? { id, student_number: student, password, baseUrl } : undefined,
     );
+    const timetables = new Timetables(http);
+    const academic = new Academic(http, student);
+    const textbooks = new Textbooks(http);
     const account = {
       id,
       student,
       courses,
-      academic: new Academic(http, student),
-      timetables: new Timetables(http),
+      academic,
+      timetables,
+      courseQuery: new CourseQuery(timetables, courses, academic, textbooks),
       schedule: new Workspace(courses),
     };
     this.sessions.get(id)?.schedule.invalidate();
