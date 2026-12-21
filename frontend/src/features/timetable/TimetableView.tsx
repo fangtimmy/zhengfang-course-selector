@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { useSnapshot } from "valtio";
 import { ChartColumn, Download, RefreshCw, SlidersHorizontal, Wrench } from "lucide-react";
 import type { Course, QueryResult } from "../../../../server/client/course-query";
@@ -9,7 +9,7 @@ import { WeekGrid } from "../../components/WeekGrid";
 import { WeekSelect } from "../../components/WeekSelect";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuCheckboxItem } from "../../components/ui/menu";
-import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
+import { Dialog, DialogTrigger, DialogPopup, DialogTitle } from "../../components/ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { formatWeekRanges } from "../../shared/utils";
 import { weekdayNames } from "../../shared/constants";
@@ -27,82 +27,7 @@ const displayFields = [
   ["time", "时间"],
 ] as const;
 
-function Statistics({
-  courses,
-  data,
-  week,
-  count,
-}: {
-  courses: Course[];
-  data: QueryResult;
-  week: number;
-  count?: number;
-}) {
-  const credits = new Map<number, number>();
-  const statuses = new Map<string, number>();
-  let total = 0;
-  let unscheduled = 0;
-  for (const course of courses) {
-    if (course.credits != null) {
-      total += course.credits;
-      credits.set(course.credits, (credits.get(course.credits) ?? 0) + 1);
-    }
-    if (!course.meetings.length) unscheduled++;
-    const status = course.status.label;
-    if (status) statuses.set(status, (statuses.get(status) ?? 0) + 1);
-  }
-  const unit = courses.some((course) => course.credits == null) ? "已知学分" : "学分";
-  return (
-    <Popover>
-      <PopoverTrigger render={<Button variant="ghost" size="sm" className="timetable-stats" />}>
-        <ChartColumn aria-hidden="true" />
-        <span className="sr-only">课程统计</span>
-        {courses.length} 门
-        {credits.size > 0 && (
-          <span>
-            · {Number(total.toFixed(2))}
-            {data.summary.maxCredit != null && "/" + data.summary.maxCredit} {unit}
-          </span>
-        )}
-      </PopoverTrigger>
-      <PopoverPopup align="end" className="w-56 text-sm">
-        <PopoverTitle>课程统计</PopoverTitle>
-        {data.summary.className && <p>{data.summary.className}</p>}
-        <dl className="mt-2 grid grid-cols-[1fr_auto] gap-y-1 tabular-nums">
-          <dt>全部课程</dt>
-          <dd>{courses.length} 门</dd>
-          {week > 0 && (
-            <>
-              <dt>第 {week} 周</dt>
-              <dd>{count ?? 0} 门</dd>
-            </>
-          )}
-          {unscheduled > 0 && (
-            <>
-              <dt>未提供排课时间</dt>
-              <dd>{unscheduled} 门</dd>
-            </>
-          )}
-        </dl>
-        {[...statuses].map(([label, number]) => (
-          <div key={label} className="flex justify-between mt-1">
-            <span>{label}</span>
-            {number} 门
-          </div>
-        ))}
-        {credits.size > 0 && <div className="mt-2 border-t pt-2 text-xs text-muted-foreground">学分分布</div>}
-        {[...credits]
-          .sort(([a], [b]) => b - a)
-          .map(([credit, number]) => (
-            <div key={credit} className="flex justify-between mt-1">
-              <span>{credit} 学分</span>
-              {number} 门
-            </div>
-          ))}
-      </PopoverPopup>
-    </Popover>
-  );
-}
+const TimetableStatistics = lazy(() => import("./TimetableStatistics"));
 
 export function TimetableView({
   data,
@@ -128,6 +53,8 @@ export function TimetableView({
   const { items, weeks, periods, weekCounts } = useMemo(() => gridData(courses), [courses]);
   const columns = useMemo(() => courseColumns(courses), [courses]);
   const grid = items.length > 0 && !snap.list;
+  const knownCredits = courses.filter((course) => course.credits != null);
+  const credits = knownCredits.reduce((sum, course) => sum + (course.credits ?? 0), 0);
   const week = snap.week <= weeks ? snap.week : 0;
   const detail = courses.find((course) => course.id === detailId);
 
@@ -272,12 +199,40 @@ export function TimetableView({
                 </Button>
               </div>
             )}
-            <Statistics
-              courses={courses}
-              data={data}
-              week={grid ? week : 0}
-              count={weekCounts[week - 1]?.count}
-            />
+            <Dialog>
+              <DialogTrigger
+                render={
+                  <Button variant="ghost" size="sm" className="timetable-stats" disabled={!courses.length} />
+                }
+              >
+                <ChartColumn aria-hidden="true" />
+                <span className="sr-only">课程统计</span>
+                {courses.length} 门
+                {knownCredits.length > 0 && (
+                  <span>
+                    · {Number(credits.toFixed(2))}
+                    {data.summary.maxCredit != null && "/" + data.summary.maxCredit}{" "}
+                    {knownCredits.length === courses.length ? "学分" : "已知学分"}
+                  </span>
+                )}
+              </DialogTrigger>
+              <DialogPopup
+                className={items.length ? "max-w-[58rem]" : "max-w-md"}
+                closeProps={{ "aria-label": "关闭" }}
+              >
+                <Suspense fallback={<DialogTitle className="p-6 text-sm">正在加载课程统计…</DialogTitle>}>
+                  <TimetableStatistics
+                    courses={courses}
+                    summary={{
+                      ...data.summary,
+                      credits: knownCredits.length === courses.length ? credits : null,
+                    }}
+                    weeks={weekCounts}
+                    week={grid ? week : 0}
+                  />
+                </Suspense>
+              </DialogPopup>
+            </Dialog>
           </div>
         )}
       </div>
