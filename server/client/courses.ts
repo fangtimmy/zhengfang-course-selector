@@ -313,8 +313,11 @@ export class Courses {
         cxbj: "0",
         xklc: "1",
       };
-    } else if (!this.table.entries.some((e) => e.kchId === kchId && e.doJxbId === doJxbId))
-      throw new ApiError("当前课表中找不到该教学班");
+    } else {
+      const entry = this.table.entries.find((e) => e.kchId === kchId && e.doJxbId === doJxbId);
+      if (!entry) throw new ApiError("当前课表中找不到该教学班");
+      if (entry.sfktk !== "1") throw new ApiError("教务系统当前不允许退选该教学班", "withdraw_restricted", 403);
+    }
     p.report("已提交，等待教务确认");
     let result: Row;
     try {

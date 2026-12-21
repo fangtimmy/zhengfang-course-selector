@@ -754,6 +754,7 @@ export function ModalLayer() {
               <Button
                 variant="default"
                 id="modal-action"
+                disabled={snap.timetable.stale || !!(modalClass.entry && (modalClass.entry.sfktk !== "1" || !modalClass.entry.doJxbId))}
                 loading={snap.enrolling}
                 onClick={() => app.timetable.executeModalAction().catch(app.showError)}
               >
