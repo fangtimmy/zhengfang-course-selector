@@ -21,7 +21,7 @@ for (const name of swaggerFiles) {
 }
 
 // Hono's dynamic request access makes automatic trimming retain unused Bun APIs.
-const compile = {
+const compile: Bun.CompileBuildOptions = {
   aot: true,
   outfile: output,
   assets: [assets],

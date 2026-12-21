@@ -18,7 +18,7 @@
 
 ## 快速开始
 
-使用 Bun 安装依赖、构建页面并启动本地服务。项目已在 Bun 1.4.4 上验证。
+使用 Bun 安装依赖、构建页面并启动本地服务。项目已在 Bun 1.5.0 稳定版上验证。
 
 ~~~sh
 bun install --frozen-lockfile
@@ -30,7 +30,7 @@ bun run start
 
 ### 单文件打包
 
-安装依赖后运行 `bun run bundle`。构建脚本通过 `bun x` 获取固定版本的 Bun Canary，使用实验性的 AOT 编译和 `compile.trim.remove` 裁剪运行时。前端、Swagger UI 和排课 Worker 都包含在文件中。
+安装依赖后运行 `bun run bundle`。构建脚本使用本机的 Bun 进行 AOT 编译，通过 `compile.trim.remove` 裁剪运行时。前端、Swagger UI 和排课 Worker 都包含在文件中。
 
 Bun AOT 只支持在目标操作系统和 CPU 架构上编译。发布多个平台的版本时，在对应环境中分别安装依赖和打包。调整裁剪配置后，用生成的程序验证登录、教务查询和排课。
 
