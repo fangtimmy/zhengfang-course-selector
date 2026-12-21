@@ -1,58 +1,80 @@
 import { ref } from "valtio";
-import type { PublishedTimetable, Scope, TimetableOptions } from "../../../../server/client/timetables";
-import { apiGet, RequestError } from "../../api/client";
+import type { QueryInput, QueryOptions, QueryResult, Source } from "../../../../server/client/course-query";
+import { apiGet, apiPost, RequestError } from "../../api/client";
 
 function form() {
   return {
-    options: null as TimetableOptions | null,
+    options: null as QueryOptions | null,
     year: "",
     term: "",
     classId: "",
+    current: true,
     week: 0,
-    result: null as PublishedTimetable | null,
+    status: "studying",
+    semester: "all",
+    result: null as QueryResult | null,
     loading: false,
     error: "",
   };
 }
 export function createQueryState() {
-  return { scope: "personal" as Scope, personal: form(), class: form() };
+  return {
+    source: "selected" as Source,
+    sources: [] as { value: Source; label: string }[],
+    selected: form(),
+    personal: form(),
+    class: form(),
+    academic: form(),
+    textbooks: form(),
+  };
 }
 type Query = ReturnType<typeof createQueryState>;
-export type Form = Query[Scope];
-export function select(form: Form, values: Partial<Pick<Form, "year" | "term" | "classId">>) {
+export type Form = Query[Source];
+
+export function select(form: Form, values: Partial<Pick<Form, "year" | "term" | "classId" | "current">>) {
   Object.assign(form, values, { result: null, error: "", week: 0 });
 }
+
+function request(source: Source, form: Form, refresh: boolean): QueryInput {
+  const { year, term, classId } = form;
+  if (source === "academic") return { source, refresh };
+  if (source === "selected" && form.current) return { source, refresh };
+  if (source === "class") return { source, year, term, classId, refresh };
+  return { source, year, term, refresh };
+}
+
 export async function load(query: Query, onError: (error: unknown) => void, refresh = false) {
-  const scope = query.scope;
-  const current = query[scope];
+  const source = query.source;
+  const current = query[source];
   if (current.loading) return;
   current.loading = true;
   current.error = "";
   try {
+    if (!query.sources.length) query.sources = await apiGet("/api/timetables/sources");
+    if (source !== query.source) return;
     if (!current.options) {
-      const options = await apiGet<TimetableOptions>("/api/timetables/options?scope=" + scope);
-      // The full class directory is immutable. Keep it out of the reactive proxy graph.
+      const options = await apiGet<QueryOptions>("/api/timetables/options?source=" + source);
       current.options = ref(options);
       current.year = options.year;
       current.term = options.term;
-      return;
     }
-    const params = new URLSearchParams({ year: current.year, term: current.term });
-    if (scope === "class") {
-      if (!current.classId) return;
-      params.set("classId", current.classId);
+    if (source !== query.source || (source === "class" && !current.classId)) return;
+    const payload = request(source, current, refresh);
+    const result = await apiPost<QueryResult>("/api/timetables/query", payload);
+    if ("year" in payload && (payload.year !== current.year || payload.term !== current.term)) return;
+    if (payload.source === "class" && payload.classId !== current.classId) return;
+    if (payload.source === "selected" && current.current !== !payload.year) return;
+    current.result = ref(result);
+    if (source === "selected" && current.current && result.semester) {
+      current.year = result.semester.year;
+      current.term = result.semester.term;
     }
-    if (refresh) params.set("refresh", "1");
-    const data = await apiGet<PublishedTimetable>("/api/timetables/query?" + params);
-    current.result = ref(data);
-    current.week = 0;
+    if (source === "academic" && !result.courses.some((course) => course.details.学期 === current.semester))
+      current.semester = "all";
   } catch (error) {
-    if (
-      error instanceof RequestError &&
-      ["session_changed", "session_expired", "cancelled"].includes(error.code)
-    )
+    if (error instanceof RequestError && ["session_changed", "session_expired"].includes(error.code))
       onError(error);
-    else current.error = error instanceof Error ? error.message : String(error);
+    current.error = error instanceof Error ? error.message : String(error);
   } finally {
     current.loading = false;
   }

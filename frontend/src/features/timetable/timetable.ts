@@ -3,37 +3,17 @@ import { apiGet, apiPost } from "../../api/client";
 import { isSelectedClass } from "../../app/state";
 
 export function createTimetableFeature({ state, getApp }: Feature) {
-  function entriesForCell(day: number, jieci: number) {
-    const items = [];
-    for (const entry of state.timetable.entries) {
-      for (const [week, slotDay, slotJieci] of entry.slots || []) {
-        if (slotDay === day && slotJieci === jieci) items.push({ week, entry });
-      }
-    }
-    return items;
-  }
-
-  function renderTimetable() {
-    state.timetableVersion += 1;
-  }
-
-  function renderTimetableDetailAll() {
-    state.selectedCell = null;
-    renderTimetable();
-  }
-
-  function renderTimetableCellDetail(day: number, jieci: number) {
-    state.selectedCell = { day, jieci };
-    renderTimetable();
-  }
-
   function showCourseDetail(entry: View<Entry>) {
     state.modalClass = { entry };
   }
 
   function applyTimetable(table: Timetable) {
     state.timetable = table;
-    renderTimetableDetailAll();
+    const form = state.query.selected;
+    if (form.current && !form.loading) {
+      form.result = null;
+      form.error = "";
+    }
     getApp().tree.renderTree();
   }
 
@@ -106,6 +86,7 @@ export function createTimetableFeature({ state, getApp }: Feature) {
     const app = getApp();
     if (!state.modalClass) return;
     if (state.modalClass.entry) {
+      if (state.modalClass.entry.sfktk !== "1") return;
       await withdrawSelectedEntry(state.modalClass.entry);
       closeClassModal();
       return;
@@ -122,10 +103,6 @@ export function createTimetableFeature({ state, getApp }: Feature) {
 
   return {
     applyTimetable,
-    renderTimetable,
-    renderTimetableDetailAll,
-    renderTimetableCellDetail,
-    entriesForCell,
     showCourseDetail,
     withdrawSelectedEntry,
     chooseOrWithdrawClass,

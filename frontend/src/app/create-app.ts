@@ -42,7 +42,7 @@ export function createApp() {
     state.activeTab = tab;
     if (tab === "academic" && !state.academicStatus && !state.academicLoading)
       app.academic.refreshAcademicStatus(false).catch(app.showError);
-    if (["tree", "timetable", "schedule"].includes(tab) && !state.enrollment.error)
+    if (["tree", "schedule"].includes(tab) && !state.enrollment.error)
       void openEnrollment();
   }
   async function openEnrollment() {

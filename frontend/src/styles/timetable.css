@@ -61,6 +61,12 @@
   background: var(--vscode-panel-bg);
 }
 
+.detail-panel.detail-full {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+}
+
 .detail-panel [data-slot="table-container"] {
   height: 100%;
 }

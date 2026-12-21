@@ -16,7 +16,7 @@ function Workspace() {
   const app = useAppContext();
   const { activeTab, enrollment } = useSnapshot(state);
   if (activeTab === "home") return <WorkspaceHome />;
-  if (activeTab === "query") return <TimetableQuery key={state.bootstrap?.sessionId} />;
+  if (activeTab === "timetable") return <TimetableQuery key={state.bootstrap?.sessionId} />;
   if (activeTab !== "academic" && (enrollment.loading || enrollment.error))
     return (
       <div
@@ -76,7 +76,7 @@ export function AppShell() {
                 </Button>
               </div>
             </div>
-            {snap.timetable.stale && ["tree", "timetable", "schedule"].includes(snap.activeTab) && (
+            {snap.timetable.stale && (["tree", "schedule"].includes(snap.activeTab) || (snap.activeTab === "timetable" && snap.query.source === "selected" && snap.query.selected.current)) && (
               <div role="alert" className="flex items-center gap-2 px-3 py-1 text-xs text-warning-foreground">
                 上次提交后，课表状态待确认。
                 <Button

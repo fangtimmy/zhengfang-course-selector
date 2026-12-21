@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
-  CalendarSearch,
   Check,
   CircleAlert,
   Copy,
@@ -18,7 +17,7 @@ const groups = [
   {
     title: "教务功能",
     pages: [
-      { id: "query", label: "课表查询", icon: CalendarSearch },
+      { id: "timetable", label: "课表", icon: CalendarDays },
       { id: "academic", label: "学业情况", icon: GraduationCap },
     ],
   },
@@ -26,7 +25,6 @@ const groups = [
     title: "选课",
     pages: [
       { id: "tree", label: "课程树", icon: FolderTree },
-      { id: "timetable", label: "已选课表", icon: CalendarDays },
       { id: "schedule", label: "自动排课", icon: Wand2 },
     ],
   },

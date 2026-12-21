@@ -6,7 +6,6 @@ import { state } from "../../app/state";
 import { useComposingInput } from "../../hooks/use-composing-input";
 import { cx, filterValue } from "../../shared/utils";
 import { TreeView } from "./TreeView";
-import { TimetableView } from "../timetable/TimetableView";
 import { AcademicStatusView, activeAcademicFilterCount } from "../academic/AcademicView";
 import { academicFilterNatures, academicFilterTerms } from "../academic/filters";
 import { QueryFilterDialog } from "./QueryFilterDialog";
@@ -358,10 +357,6 @@ export function WorkspaceTabs() {
           </div>
         </div>
         <TreeView />
-      </TabsPanel>
-
-      <TabsPanel value="timetable" className="flex flex-col overflow-hidden">
-        <TimetableView />
       </TabsPanel>
 
       <TabsPanel value="academic" className="flex flex-col overflow-hidden">

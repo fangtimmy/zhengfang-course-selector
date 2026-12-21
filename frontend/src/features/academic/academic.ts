@@ -46,9 +46,8 @@ export function createAcademicFeature({ state }: Pick<Feature, "state">) {
     state.academicNodeCourses = {};
     renderAcademicStatus();
     try {
-      const q = force ? "?refresh=1" : "?refresh=0";
-      const treeOnly = full ? "&tree_only=0" : "";
-      state.academicStatus = await apiGet(`/api/academic-status${q}${treeOnly}`);
+      const params = new URLSearchParams({ refresh: force ? "1" : "0", tree_only: full ? "0" : "1" });
+      state.academicStatus = await apiGet("/api/academic-status?" + params);
       state.academicNodeCourses = collectLeafCourses(state.academicStatus?.nodes);
       syncAcademicFilterOptions();
     } finally {
@@ -62,11 +61,8 @@ export function createAcademicFeature({ state }: Pick<Feature, "state">) {
     state.academicNodeCourses[nodeId] = Object.assign([] as AcademicCourse[], { __loading: true });
     renderAcademicStatus();
     try {
-      const refresh = force ? "&refresh=1" : "";
-      const courses = await apiGet<AcademicCourse[]>(
-        `/api/academic-node-courses?node_id=${encodeURIComponent(nodeId)}${refresh}`,
-      );
-      state.academicNodeCourses[nodeId] = courses;
+      const params = new URLSearchParams({ node_id: nodeId, refresh: force ? "1" : "0" });
+      state.academicNodeCourses[nodeId] = await apiGet("/api/academic-node-courses?" + params);
     } catch {
       state.academicNodeCourses[nodeId] = Object.assign([] as AcademicCourse[], { __error: true });
     }
