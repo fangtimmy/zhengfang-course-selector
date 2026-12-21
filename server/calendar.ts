@@ -102,8 +102,7 @@ interface Meeting {
 }
 
 function meetingsOf(entry: CalendarEntry): Meeting[] {
-  // Only weeks where a period is really scheduled may appear in an event, so weeks
-  // are grouped by the exact set of periods they contain before splitting runs.
+  // Split each day into contiguous runs before combining matching runs across weeks.
   const days = new Map<number, Map<number, Set<number>>>();
   for (const slot of entry.slots ?? []) {
     const [week, day, period] = slot;
@@ -116,29 +115,22 @@ function meetingsOf(entry: CalendarEntry): Meeting[] {
     if (!periods) weekPeriods.set(week, (periods = new Set()));
     periods.add(period);
   }
-  const meetings: Meeting[] = [];
+  const meetings = new Map<string, Meeting>();
   for (const [day, weekPeriods] of days) {
-    const groups = new Map<string, { periods: number[]; weeks: number[] }>();
     for (const [week, periods] of weekPeriods) {
       const sorted = [...periods].sort((a, b) => a - b);
-      const key = sorted.join(",");
-      let group = groups.get(key);
-      if (!group) groups.set(key, (group = { periods: sorted, weeks: [] }));
-      group.weeks.push(week);
-    }
-    for (const group of groups.values()) {
-      let run = [group.periods[0]];
-      for (const period of group.periods.slice(1)) {
-        if (period === run.at(-1)! + 1) run.push(period);
-        else {
-          meetings.push({ day, weeks: group.weeks, periods: run });
-          run = [period];
-        }
+      // The same run can recur even when another class that day changes weeks.
+      for (let i = 0; i < sorted.length; ) {
+        const first = i++;
+        while (i < sorted.length && sorted[i] === sorted[i - 1] + 1) i++;
+        const key = [day, sorted[first], sorted[i - 1]].join(":");
+        const meeting = meetings.get(key);
+        if (meeting) meeting.weeks.push(week);
+        else meetings.set(key, { day, weeks: [week], periods: sorted.slice(first, i) });
       }
-      meetings.push({ day, weeks: group.weeks, periods: run });
     }
   }
-  return meetings.sort((a, b) => a.day - b.day || a.periods[0] - b.periods[0]);
+  return [...meetings.values()].sort((a, b) => a.day - b.day || a.periods[0] - b.periods[0]);
 }
 
 function event(entry: CalendarEntry, meeting: Meeting, monday: number, student: string, now: number) {

@@ -18,8 +18,8 @@ import { Badge } from "../../components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "../../components/ui/table";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuCheckboxItem } from "../../components/ui/menu";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
-import { CalendarDays, CalendarX, CircleMinus, Ellipsis, Eye, SlidersHorizontal } from "lucide-react";
-import { WebcalExportDialog } from "./WebcalExportDialog";
+import { CalendarX, CircleMinus, Download, Ellipsis, Eye, SlidersHorizontal } from "lucide-react";
+import { TimetableExportDialog } from "./TimetableExportDialog";
 
 type ColoredEntry = {
   id: string;
@@ -453,14 +453,17 @@ export function TimetableView({
     <div id="tab-timetable" className="flex flex-col flex-1 min-h-0">
       <div className="flex shrink-0 flex-wrap items-center gap-2 min-h-[34px] py-[3px] px-1.5 bg-card border-b border-border">
         {toolbar}
-        {data.capabilities.enrollment && (
-          <>
-            <Button size="sm" variant="ghost" onClick={() => setExporting(true)}>
-              <CalendarDays />
-              导出 WebCal
-            </Button>
-            <WebcalExportDialog open={exporting} onClose={() => setExporting(false)} />
-          </>
+        <Button size="sm" variant="ghost" disabled={!courses.length} onClick={() => setExporting(true)}>
+          <Download />
+          导出
+        </Button>
+        {exporting && (
+          <TimetableExportDialog
+            source={data.source}
+            form={form}
+            courses={courses}
+            onClose={() => setExporting(false)}
+          />
         )}
         {grid && (
           <div className="flex items-center gap-1">

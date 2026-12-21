@@ -6,7 +6,8 @@ import { ApiError, type Progress, type Priority } from "./jobs";
 import { ruleDocument } from "./schedule/rules";
 import { Workspace } from "./schedule/workspace";
 import { sources, sourceSchema, querySchema, resultSchema } from "./client/course-query";
-import { buildCalendar, weekOneMonday } from "./calendar";
+import { weekOneMonday } from "./calendar";
+import { exportSchema, timetableFile } from "./timetable-export";
 
 const id = z.string().trim().min(1);
 const categoryId = z.coerce.number().int().nonnegative();
@@ -340,18 +341,19 @@ export function createApi(session = new Session()) {
       return session.account.courseQuery.options(p, source, d.refresh === "1");
     },
   );
+  async function queryTimetable(input: z.output<typeof querySchema>, p: Progress) {
+    const account = session.account;
+    const previous = account.courses.snapshot;
+    const result = await account.courseQuery.query(p, input);
+    p.signal.throwIfAborted();
+    if (result.capabilities.enrollment && account.courses.snapshot !== previous) changed();
+    return result;
+  }
   post(
     "/timetables/query",
     "查询课表。选课时课表省略学期读取当前选课，指定学期只读查询",
     querySchema,
-    async (d, p) => {
-      const account = session.account;
-      const previous = account.courses.snapshot;
-      const result = await account.courseQuery.query(p, d);
-      p.signal.throwIfAborted();
-      if (result.capabilities.enrollment && account.courses.snapshot !== previous) changed();
-      return result;
-    },
+    queryTimetable,
     "bulk",
   );
   get(
@@ -376,24 +378,42 @@ export function createApi(session = new Session()) {
     if (d.refresh === "1") changed();
     return table;
   });
-  api.get("/timetable.ics", async (c) => {
-    if ((c.req.header("X-Session-Id") ?? session.id) !== session.id)
+  async function exportTimetable(c: Context, legacy = false) {
+    const sessionId = c.req.header("X-Session-Id") ?? session.id;
+    if (sessionId !== session.id)
       throw new ApiError("当前账号已切换，请重新获取会话", "session_changed", 409);
-    const start = weekOneMonday(c.req.query("start"));
-    const { courses, student } = session.account;
-    const table = await courses.loadTable({
-      signal: c.req.raw.signal,
-      report: () => {},
-      checkpoint: async () => {},
-    });
-    return new Response(buildCalendar(table.entries, { start, student }), {
-      headers: {
-        "Content-Type": "text/calendar; charset=utf-8",
-        "Content-Disposition": 'attachment; filename="timetable.ics"',
-        "Cache-Control": "no-store",
+    const raw = c.req.query();
+    const parsed = exportSchema.safeParse(legacy ? { source: "selected", ...raw, format: "ics" } : raw);
+    if (!parsed.success) throw new ApiError("请选择有效的课表来源和导出格式");
+    const params = parsed.data;
+    const input = querySchema.safeParse({ ...params, refresh: params.refresh === "1" });
+    if (!input.success) throw new ApiError("请提供该课表来源所需的学年、学期和班级");
+    const start = params.format === "ics" ? weekOneMonday(params.start) : null;
+    const { student } = session.account;
+    const key = "export:" + sessionId + ":" + JSON.stringify(input.data);
+    const work = queue.enqueue(key, "导出课表", (p) => queryTimetable(input.data, p), "bulk");
+    const result = await work.done as Awaited<ReturnType<typeof queryTimetable>>;
+    if (sessionId !== session.id) throw new ApiError("账号已切换，请重新导出", "session_changed", 409);
+    return timetableFile(result, params, student, start);
+  }
+  api.get("/timetables/export", (c) => exportTimetable(c));
+  api.get("/timetable.ics", (c) => exportTimetable(c, true));
+  const exportDoc = z.toJSONSchema(exportSchema, { io: "input" });
+  paths["/timetables/export"] = {
+    get: {
+      summary: "按课表查询条件导出 CSV 或 iCalendar，日历需提供第 1 周周一",
+      parameters: Object.entries(exportDoc.properties || {}).map(([name, schema]) => ({
+        name, in: "query", schema, required: exportDoc.required?.includes(name),
+      })),
+      responses: {
+        200: {
+          description: "课表文件",
+          content: { "text/csv": { schema: { type: "string" } }, "text/calendar": { schema: { type: "string" } } },
+        },
+        default: errorResponse,
       },
-    });
-  });
+    },
+  };
   paths["/timetable.ics"] = {
     get: {
       summary: "导出已选课表为 iCalendar，start 为第 1 周周一（YYYY-MM-DD），可通过 webcal:// 订阅",

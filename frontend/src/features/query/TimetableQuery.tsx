@@ -18,6 +18,7 @@ import { TabsPanel } from "../../components/ui/tabs";
 import { Spinner } from "../../components/ui/spinner";
 import { TimetableView } from "../timetable/TimetableView";
 import { load, select, type Form } from "./query";
+import { academicCourses } from "../../../../shared/timetable";
 
 type Choice = QueryOptions["years"][number];
 function Picker({
@@ -150,11 +151,7 @@ export function TimetableQuery() {
   const courses = useMemo(() => {
     if (!data) return [];
     if (source !== "academic") return data.courses;
-    return data.courses.filter(
-      (course) =>
-        (snap.status === "all" || course.status.code === snap.status) &&
-        (snap.semester === "all" || course.details.学期 === snap.semester),
-    );
+    return academicCourses(data.courses, snap.status, snap.semester);
   }, [source, data, snap.status, snap.semester]);
   const toolbar = (
     <>

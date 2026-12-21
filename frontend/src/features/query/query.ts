@@ -35,7 +35,7 @@ export function select(form: Form, values: Partial<Pick<Form, "year" | "term" | 
   Object.assign(form, values, { result: null, error: "", week: 0 });
 }
 
-function request(source: Source, form: Form, refresh: boolean): QueryInput {
+export function timetableRequest(source: Source, form: Form, refresh = false): QueryInput {
   const { year, term, classId } = form;
   if (source === "academic") return { source, refresh };
   if (source === "selected" && form.current) return { source, refresh };
@@ -59,7 +59,7 @@ export async function load(query: Query, onError: (error: unknown) => void, refr
       current.term = options.term;
     }
     if (source !== query.source || (source === "class" && !current.classId)) return;
-    const payload = request(source, current, refresh);
+    const payload = timetableRequest(source, current, refresh);
     const result = await apiPost<QueryResult>("/api/timetables/query", payload);
     if ("year" in payload && (payload.year !== current.year || payload.term !== current.term)) return;
     if (payload.source === "class" && payload.classId !== current.classId) return;

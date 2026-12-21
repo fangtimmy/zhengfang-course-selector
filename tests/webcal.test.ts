@@ -16,3 +16,39 @@ test("webcal export requires a session and a week-one Monday, and returns an emp
   expect(body.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
   expect(body).not.toContain("BEGIN:VEVENT");
 });
+
+test("exports use the requested class, semester and source, including read-only selection", async () => {
+  using f = fixture();
+  await f.login();
+  const endpoint = "/timetables/export?year=2026&term=3&";
+  const ics = endpoint + "format=ics&start=2027-02-22&source=";
+  expect((await f.api(ics + "class")).status).toBe(400);
+  const group = await (await f.api(ics + "class&classId=B")).text();
+  expect(group).toContain("SUMMARY:数据结构");
+  expect(group).toContain("LOCATION:理学楼 301");
+  expect(group).toContain("DTSTART:20270223T015000Z");
+  expect(group).not.toContain("课程实践");
+  const personal = await (await f.api(endpoint + "format=csv&source=personal")).text();
+  expect(personal).toContain("高等数学");
+  expect(personal).toContain("课程实践");
+  expect(f.requests.some((request) => request.startsWith("zzxkyzb"))).toBe(false);
+  f.options.closed = true;
+  f.options.timetable = [{ kcmc: "实验课", sksj: "星期一第1-2节{1-16周}" }];
+  expect(await (await f.api(ics + "selected")).text()).toContain("SUMMARY:实验课");
+  expect(await (await f.api("/timetable.ics?start=2027-02-22")).text()).toContain("SUMMARY:实验课");
+});
+
+test("course list exports preserve academic filters and textbook details", async () => {
+  using f = fixture();
+  await f.login();
+  const csv = "/timetables/export?format=csv&source=";
+  const response = await f.api(csv + "academic&status=passed");
+  expect(response.headers.get("content-type")).toContain("text/csv");
+  expect(await response.text()).toContain("高等数学");
+  expect(await (await f.api(csv + "academic&status=studying")).text()).not.toContain("高等数学");
+  f.options.textbooks = [{ kcmc: '=测试,"课程"', jcxx: "教材名称/张老师/大学出版社/第八版", zdzt: "已订" }];
+  const books = await (await f.api(csv + "textbooks&year=2026&term=3")).text();
+  expect(books).toContain(`"'=测试,""课程"""`);
+  expect(books).toContain("第八版");
+  expect(books).toContain("已订");
+});
