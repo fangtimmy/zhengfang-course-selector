@@ -1,16 +1,12 @@
 import { state } from "../app/state";
-import { ACTIVITY_HEIGHT_KEY, DETAIL_HEIGHT_KEY, LEFT_WIDTH_KEY, SIDEBAR_COLLAPSED_KEY } from "./constants";
+import { ACTIVITY_HEIGHT_KEY, LEFT_WIDTH_KEY, SIDEBAR_COLLAPSED_KEY } from "./constants";
 import { clamp } from "./utils";
 
 export function applyStoredLayout() {
   const storedLeftWidth = Number(window.localStorage.getItem(LEFT_WIDTH_KEY) || 0);
-  const storedDetailHeight = Number(window.localStorage.getItem(DETAIL_HEIGHT_KEY) || 0);
   const storedActivityHeight = Number(window.localStorage.getItem(ACTIVITY_HEIGHT_KEY) || 0);
   if (storedLeftWidth > 0) {
     document.documentElement.style.setProperty("--left-pane-width", `${storedLeftWidth}px`);
-  }
-  if (storedDetailHeight > 0) {
-    document.documentElement.style.setProperty("--detail-height", `${storedDetailHeight}px`);
   }
   if (storedActivityHeight > 0) {
     document.documentElement.style.setProperty("--activity-height", `${storedActivityHeight}px`);
@@ -21,7 +17,6 @@ export function applyStoredLayout() {
 
 export function constrainLayoutVars() {
   const mainLayout = document.querySelector(".main-layout");
-  const timetablePanel = document.getElementById("tab-timetable");
   const rightPane = document.querySelector(".right-pane");
   if (mainLayout && window.innerWidth > 960) {
     const saved = document.documentElement.style.getPropertyValue("--left-pane-width");
@@ -29,16 +24,6 @@ export function constrainLayoutVars() {
       const next = clamp(parseFloat(saved), 360, Math.max(420, mainLayout.clientWidth - 286));
       document.documentElement.style.setProperty("--left-pane-width", next + "px");
     }
-  }
-  if (timetablePanel) {
-    const current =
-      parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--detail-height")) || 150;
-    const next = clamp(
-      current,
-      110,
-      Math.max(110, Math.min(window.innerHeight * 0.5, timetablePanel.clientHeight - 120)),
-    );
-    document.documentElement.style.setProperty("--detail-height", `${next}px`);
   }
   if (rightPane) {
     const current =
@@ -50,7 +35,6 @@ export function constrainLayoutVars() {
 
 export function bindSplitters() {
   const mainSplitter = document.getElementById("main-splitter");
-  const detailSplitter = document.getElementById("detail-splitter");
   const activitySplitter = document.getElementById("activity-splitter");
 
   if (mainSplitter) {
@@ -66,32 +50,6 @@ export function bindSplitters() {
       };
       const onUp = () => {
         mainSplitter.classList.remove("is-dragging");
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-    });
-  }
-
-  if (detailSplitter) {
-    detailSplitter.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      detailSplitter.classList.add("is-dragging");
-      const panel = document.getElementById("tab-timetable");
-      const onMove = (moveEvent: PointerEvent) => {
-        if (!panel) return;
-        const rect = panel.getBoundingClientRect();
-        const next = clamp(
-          rect.bottom - moveEvent.clientY,
-          110,
-          Math.max(110, Math.min(window.innerHeight * 0.5, panel.clientHeight - 120)),
-        );
-        document.documentElement.style.setProperty("--detail-height", `${next}px`);
-        window.localStorage.setItem(DETAIL_HEIGHT_KEY, String(next));
-      };
-      const onUp = () => {
-        detailSplitter.classList.remove("is-dragging");
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
       };

@@ -10,6 +10,8 @@ function form() {
     classId: "",
     current: true,
     week: 0,
+    list: false,
+    hiddenColumns: [] as string[],
     status: "studying",
     semester: "all",
     result: null as QueryResult | null,
@@ -32,7 +34,7 @@ type Query = ReturnType<typeof createQueryState>;
 export type Form = Query[Source];
 
 export function select(form: Form, values: Partial<Pick<Form, "year" | "term" | "classId" | "current">>) {
-  Object.assign(form, values, { result: null, error: "", week: 0 });
+  Object.assign(form, values, { result: null, error: "", week: 0, list: false });
 }
 
 export function timetableRequest(source: Source, form: Form, refresh = false): QueryInput {

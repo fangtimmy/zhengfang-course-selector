@@ -28,7 +28,12 @@ export function WeekSelect({
         <ChevronLeft />
       </Button>
       <Select value={week} onValueChange={(value) => onChange(value ?? 0)}>
-        <SelectTrigger size="sm" className="w-auto min-w-24" aria-label="查看周次">
+        <SelectTrigger
+          variant={counts ? "ghost" : "default"}
+          size="sm"
+          className="w-auto min-w-24"
+          aria-label="查看周次"
+        >
           <SelectValue>{(value) => (value ? `第 ${value} 周` : allWeeksLabel)}</SelectValue>
         </SelectTrigger>
         <SelectPopup>

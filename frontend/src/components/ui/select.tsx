@@ -58,20 +58,33 @@ export function SelectButton({
 }
 
 export function SelectTrigger({
+  variant = "default",
   className,
   size = "default",
   children,
   ...props
-}: Omit<React.ComponentProps<typeof SelectPrimitive.Trigger>, "size"> & { size?: "default" | "lg" | "sm" }) {
+}: Omit<React.ComponentProps<typeof SelectPrimitive.Trigger>, "size"> & {
+  size?: "default" | "lg" | "sm";
+  variant?: "default" | "ghost";
+}) {
   return (
     <SelectPrimitive.Trigger
-      className={cn(selectTriggerVariants({ size }), className)}
+      className={cn(
+        selectTriggerVariants({ size }),
+        variant === "ghost" &&
+          "w-auto min-w-0 border-transparent bg-transparent shadow-none before:hidden hover:bg-accent dark:bg-transparent dark:hover:bg-accent px-2",
+        className,
+      )}
       data-slot="select-trigger"
       {...props}
     >
       {children}
       <SelectPrimitive.Icon data-slot="select-icon">
-        <ChevronsUpDownIcon className={selectTriggerIconClassName} />
+        {variant === "ghost" ? (
+          <ChevronDownIcon className={selectTriggerIconClassName} />
+        ) : (
+          <ChevronsUpDownIcon className={selectTriggerIconClassName} />
+        )}
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );

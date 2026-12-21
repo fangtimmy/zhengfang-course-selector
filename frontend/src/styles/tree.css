@@ -59,9 +59,7 @@
 
 .tree-view,
 .log-list,
-.detail-panel,
-.academic-view,
-.timetable-wrap {
+.academic-view {
   min-height: 0;
   overflow: auto;
   background: var(--vscode-panel-bg);

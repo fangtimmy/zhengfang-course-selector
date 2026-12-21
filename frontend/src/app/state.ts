@@ -73,7 +73,7 @@ const initialState = () => ({
     location: true,
     credit: false,
     teacher: true,
-    weeks: false,
+    weeks: true,
     time: false,
   },
   academicStatus: null as AcademicStatus | null,

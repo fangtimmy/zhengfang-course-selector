@@ -21,11 +21,12 @@ type Props = {
   hue?: number;
   details: (string | false | undefined)[];
   title?: string;
+  ariaLabel?: string;
   changed?: boolean;
   onInspect?: () => void;
 };
 
-export function WeekCourse({ name, hue, details, title, changed, onInspect }: Props) {
+export function WeekCourse({ name, hue, details, title, ariaLabel, changed, onInspect }: Props) {
   const props = { className: cx("week-course", changed && "is-different"), style: courseStyle(hue), title };
   const content = (
     <>
@@ -35,7 +36,7 @@ export function WeekCourse({ name, hue, details, title, changed, onInspect }: Pr
   );
   if (onInspect)
     return (
-      <Button variant="ghost" {...props} onClick={onInspect}>
+      <Button variant="ghost" {...props} aria-label={ariaLabel} onClick={onInspect}>
         {content}
       </Button>
     );

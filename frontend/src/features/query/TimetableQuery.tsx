@@ -1,10 +1,8 @@
 import { useEffect, useMemo } from "react";
 import { useSnapshot } from "valtio";
-import { RefreshCw } from "lucide-react";
 import { state } from "../../app/state";
 import { useAppContext } from "../../app/app-context";
 import type { QueryOptions, Source } from "../../../../server/client/course-query";
-import { Button } from "../../components/ui/button";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "../../components/ui/select";
 import {
   Combobox,
@@ -23,11 +21,13 @@ import { academicCourses } from "../../../../shared/timetable";
 type Choice = QueryOptions["years"][number];
 function Picker({
   label,
+  selectedLabel,
   options,
   value,
   onChange,
 }: {
   label: string;
+  selectedLabel?: string;
   options: Choice[];
   value: string;
   onChange: (value: string) => void;
@@ -40,8 +40,8 @@ function Picker({
         if (v) onChange(v);
       }}
     >
-      <SelectTrigger size="sm" className="w-auto" aria-label={label}>
-        <SelectValue />
+      <SelectTrigger variant="ghost" size="sm" aria-label={label}>
+        <SelectValue>{selectedLabel}</SelectValue>
       </SelectTrigger>
       <SelectPopup>
         {options.map((option) => (
@@ -56,23 +56,39 @@ function Picker({
 
 function Filters({ form, source, options }: { form: Form; source: Source; options: QueryOptions }) {
   const snap = useSnapshot(form);
-  const terms = options.terms.map((term) => ({
-    ...term,
-    label: /^\d+$/.test(term.label) ? "第 " + term.label + " 学期" : term.label,
-  }));
+  const semesters = options.years.flatMap((year) =>
+    options.terms.map((term) => {
+      const yearLabel = year.label.replace(/^(\d{4})-\d{2}(\d{2})$/, "$1–$2");
+      const season =
+        ({ "1": "秋", "2": "春", "3": "第 3 学期" } as Record<string, string>)[term.label] ?? term.label;
+      return {
+        year: year.value,
+        term: term.value,
+        value: year.value + "/" + term.value,
+        label: yearLabel + " " + season,
+      };
+    }),
+  );
+  const selection = source === "selected";
+  const current = selection && snap.current;
+  const activeSemester =
+    current && snap.result?.semester
+      ? semesters.find((item) => item.year === snap.year && item.term === snap.term)
+      : undefined;
+  const choices: Choice[] = selection ? [{ label: "当前选课", value: "current" }, ...semesters] : semesters;
   return (
-    <fieldset disabled={snap.loading} className="flex flex-wrap items-center gap-1.5 min-w-0">
-      {options.years.length > 0 && (
-        <Picker
-          label="学年"
-          options={options.years}
-          value={snap.year}
-          onChange={(year) => select(form, { year })}
-        />
-      )}
-      {options.terms.length > 0 && (
-        <Picker label="学期" options={terms} value={snap.term} onChange={(term) => select(form, { term })} />
-      )}
+    <fieldset disabled={snap.loading} className="flex flex-wrap items-center gap-1 min-w-0">
+      <Picker
+        label="学期"
+        selectedLabel={activeSemester?.label}
+        options={choices}
+        value={current ? "current" : snap.year + "/" + snap.term}
+        onChange={(value) => {
+          const semester = semesters.find((item) => item.value === value);
+          if (semester) select(form, { year: semester.year, term: semester.term, current: false });
+          else if (value === "current") select(form, { current: true });
+        }}
+      />
       {source === "class" && (
         <div className="w-52 max-w-full">
           <Combobox<Choice>
@@ -160,10 +176,14 @@ export function TimetableQuery() {
           items={query.sources}
           value={source}
           onValueChange={(value) => {
-            if (value) query.source = value;
+            if (value && value !== source) {
+              query[value].week = 0;
+              query[value].list = false;
+              query.source = value;
+            }
           }}
         >
-          <SelectTrigger size="sm" className="w-auto" aria-label="课表来源">
+          <SelectTrigger variant="ghost" size="sm" aria-label="课表来源">
             <SelectValue />
           </SelectTrigger>
           <SelectPopup>
@@ -175,40 +195,10 @@ export function TimetableQuery() {
           </SelectPopup>
         </Select>
       )}
-      {source === "selected" && snap.options && (
-        <Picker
-          label="选课范围"
-          value={snap.current ? "current" : "term"}
-          options={[
-            { value: "current", label: "当前选课" },
-            { value: "term", label: "指定学期" },
-          ]}
-          onChange={(value) => select(form, { current: value === "current" })}
-        />
-      )}
-      {source === "selected" && snap.current && data?.semester && (
-        <span className="text-xs text-muted-foreground">
-          {data.semester.year}–{Number(data.semester.year) + 1} 第{" "}
-          {snap.options?.terms.find((t) => t.value === data.semester?.term)?.label ?? data.semester.term} 学期
-        </span>
-      )}
-      {snap.options && snap.options.years.length > 0 && (source !== "selected" || !snap.current) && (
+      {snap.options && snap.options.years.length > 0 && (
         <Filters key={source} form={form} source={source} options={form.options!} />
       )}
       {source === "academic" && data && <AcademicFilters form={form} />}
-      {source === "selected" && data && !data.capabilities.enrollment && (
-        <span className="text-xs text-muted-foreground">只读</span>
-      )}
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={needsClass && !!snap.options}
-        loading={snap.loading}
-        onClick={() => load(query, app.showError, true)}
-      >
-        <RefreshCw />
-        {snap.error ? "重试" : "刷新"}
-      </Button>
     </>
   );
   const notice = snap.error && (
@@ -218,28 +208,28 @@ export function TimetableQuery() {
   );
   return (
     <TabsPanel value="timetable" className="min-h-0 flex flex-col overflow-hidden">
-      {data ? (
-        <TimetableView key={source} data={data} courses={courses} form={form} toolbar={toolbar} notice={notice} />
-      ) : (
-        <>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 min-h-[34px] py-[3px] px-1.5 bg-card border-b border-border">
-            {toolbar}
+      <TimetableView
+        key={source}
+        data={data}
+        courses={courses}
+        form={form}
+        filters={toolbar}
+        refresh={() => void load(query, app.showError, true)}
+      >
+        {notice}
+        {!data && !snap.error && (
+          <div role="status" className="m-auto flex items-center gap-2 text-sm text-muted-foreground">
+            {needsClass && snap.options ? (
+              "选择班级查看课表"
+            ) : (
+              <>
+                <Spinner />
+                正在加载课表…
+              </>
+            )}
           </div>
-          {notice}
-          {!snap.error && (
-            <div role="status" className="m-auto flex items-center gap-2 text-sm text-muted-foreground">
-              {needsClass && snap.options ? (
-                "选择班级查看课表"
-              ) : (
-                <>
-                  <Spinner />
-                  正在加载课表…
-                </>
-              )}
-            </div>
-          )}
-        </>
-      )}
+        )}
+      </TimetableView>
     </TabsPanel>
   );
 }

@@ -111,6 +111,8 @@ export function WorkspaceHome() {
     if (id === "selected") {
       const query = app.state.query;
       query.source = "selected";
+      query.selected.week = 0;
+      query.selected.list = false;
       if (!query.selected.current || query.selected.error) select(query.selected, { current: true });
       app.switchTab("timetable");
       return;
