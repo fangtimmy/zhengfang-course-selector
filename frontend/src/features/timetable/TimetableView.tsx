@@ -1,5 +1,5 @@
 import type { Entry, App, AppState, View } from "../../app/types";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSnapshot } from "valtio";
 import { useAppContext } from "../../app/app-context";
 import { state } from "../../app/state";
@@ -12,9 +12,10 @@ import { Button } from "../../components/ui/button";
 import { WeekSelect } from "../../components/WeekSelect";
 import { Badge } from "../../components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "../../components/ui/table";
+import { WebcalExportDialog } from "./WebcalExportDialog";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuCheckboxItem } from "../../components/ui/menu";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
-import { CalendarX, CircleMinus, Ellipsis, Eye, RefreshCw, SlidersHorizontal, Wrench } from "lucide-react";
+import { CalendarDays, CalendarX, CircleMinus, Ellipsis, Eye, RefreshCw, SlidersHorizontal, Wrench } from "lucide-react";
 
 type ColoredEntry = View<Entry> & { hue?: number };
 
@@ -270,6 +271,7 @@ function TimetableCell({
 export function TimetableView() {
   const app = useAppContext();
   const snap = useSnapshot(state);
+  const [exporting, setExporting] = useState(false);
   void snap.timetableVersion;
 
   function toggleDisplayField(field: keyof AppState["timetableDisplay"]) {
@@ -411,6 +413,15 @@ export function TimetableView() {
                 <RefreshCw aria-hidden="true" />
                 刷新已选课程
               </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  state.openMenu = null;
+                  setExporting(true);
+                }}
+              >
+                <CalendarDays aria-hidden="true" />
+                导出 WebCal
+              </MenuItem>
             </MenuPopup>
           </Menu>
         </div>
@@ -472,6 +483,7 @@ export function TimetableView() {
         aria-hidden="true"
       ></div>
       <TimetableDetail />
+      <WebcalExportDialog open={exporting} onClose={() => setExporting(false)} />
     </div>
   );
 }

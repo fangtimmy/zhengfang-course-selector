@@ -5,3 +5,5 @@ export const LEFT_WIDTH_KEY = "jwxt.leftPaneWidth";
 export const DETAIL_HEIGHT_KEY = "jwxt.detailHeight";
 export const SIDEBAR_COLLAPSED_KEY = "jwxt.sidebarCollapsed";
 export const ACTIVITY_HEIGHT_KEY = "jwxt.activityHeight";
+export const WEBCAL_START_KEY = "jwxt.webcalStart";
+export const WEBCAL_START_DEFAULT = "2027-02-22";
