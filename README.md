@@ -36,6 +36,8 @@ Bun AOT 只支持在目标操作系统和 CPU 架构上编译。发布多个平�
 
 将 `build/jwxt`（Windows 为 `build/jwxt.exe`）复制到相同系统和架构的机器，在可写目录中运行。目标机器只需这个文件。应用会将保存的账号和教务地址写入运行目录的 `.jwxt_credentials.json`。
 
+每次 push 都会自动构建 macOS、Linux 和 Windows 版本。可在仓库的 [Actions](../../actions/workflows/release.yml) 页面打开对应的 `Release` 运行记录，在页面底部的 Artifacts 下载对应平台的压缩包。
+
 ## 多账号与教务地址
 
 - 点击工作台右上角的学号，选择「添加账号」。登录成功后进入新账号。再次点击学号即可切换到其他已登录账号，复用各自的课表、课程缓存和排课候选。
