@@ -18,7 +18,8 @@ import { Badge } from "../../components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "../../components/ui/table";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuCheckboxItem } from "../../components/ui/menu";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
-import { CalendarX, CircleMinus, Ellipsis, Eye, SlidersHorizontal } from "lucide-react";
+import { CalendarDays, CalendarX, CircleMinus, Ellipsis, Eye, SlidersHorizontal } from "lucide-react";
+import { WebcalExportDialog } from "./WebcalExportDialog";
 
 type ColoredEntry = {
   id: string;
@@ -380,6 +381,7 @@ export function TimetableView({
 }) {
   const snap = useSnapshot(state);
   const [cell, setCell] = useState<Cell | null>(null);
+  const [exporting, setExporting] = useState(false);
   const { week } = useSnapshot(form);
   const { items, weeks, periods, weekCounts } = useMemo(() => gridData(courses), [courses]);
   const grid = items.length > 0;
@@ -451,6 +453,15 @@ export function TimetableView({
     <div id="tab-timetable" className="flex flex-col flex-1 min-h-0">
       <div className="flex shrink-0 flex-wrap items-center gap-2 min-h-[34px] py-[3px] px-1.5 bg-card border-b border-border">
         {toolbar}
+        {data.capabilities.enrollment && (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setExporting(true)}>
+              <CalendarDays />
+              导出 WebCal
+            </Button>
+            <WebcalExportDialog open={exporting} onClose={() => setExporting(false)} />
+          </>
+        )}
         {grid && (
           <div className="flex items-center gap-1">
             <Menu
