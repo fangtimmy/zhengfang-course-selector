@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
+  CalendarCheck,
   CalendarDays,
   Check,
   CircleAlert,
@@ -10,6 +11,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { useAppContext } from "../app/app-context";
+import { select } from "../features/query/query";
 import { Button } from "../components/ui/button";
 import { TabsPanel } from "../components/ui/tabs";
 
@@ -25,11 +27,12 @@ const groups = [
     title: "选课",
     pages: [
       { id: "tree", label: "课程树", icon: FolderTree },
+      { id: "selected", label: "选课课表", icon: CalendarCheck },
       { id: "schedule", label: "自动排课", icon: Wand2 },
     ],
   },
 ];
-export const pages = groups.flatMap((group) => group.pages);
+export const pages = groups.flatMap((group) => group.pages).filter((page) => page.id !== "selected");
 
 function AgentApi() {
   const [feedback, setFeedback] = useState("");
@@ -103,6 +106,18 @@ function AgentApi() {
 
 export function WorkspaceHome() {
   const app = useAppContext();
+
+  function openPage(id: string) {
+    if (id === "selected") {
+      const query = app.state.query;
+      query.source = "selected";
+      if (!query.selected.current || query.selected.error) select(query.selected, { current: true });
+      app.switchTab("timetable");
+      return;
+    }
+    app.switchTab(id);
+  }
+
   return (
     <TabsPanel value="home" className="min-h-0 flex overflow-auto p-4">
       <div className="m-auto grid w-full max-w-lg gap-6 py-3">
@@ -115,7 +130,7 @@ export function WorkspaceHome() {
                   key={id}
                   variant="outline"
                   className="home-action min-h-14 min-w-0 gap-2 px-1"
-                  onClick={() => app.switchTab(id)}
+                  onClick={() => openPage(id)}
                 >
                   <Icon className="text-muted-foreground" />
                   {label}
