@@ -87,7 +87,7 @@ function fold(line: string) {
 
 function weekLabel(weeks: readonly number[]) {
   const runs: [number, number][] = [];
-  for (const week of [...new Set(weeks)].sort((a, b) => a - b)) {
+  for (const week of weeks) {
     const last = runs.at(-1);
     if (last && week === last[1] + 1) last[1] = week;
     else runs.push([week, week]);
@@ -133,16 +133,28 @@ function meetingsOf(entry: CalendarEntry): Meeting[] {
   return [...meetings.values()].sort((a, b) => a.day - b.day || a.periods[0] - b.periods[0]);
 }
 
+function recurrence(weeks: readonly number[], start: number) {
+  if (weeks.length < 2) return [];
+  const first = weeks[0];
+  const last = weeks.at(-1)!;
+  const interval = weeks.every((week) => (week - first) % 2 === 0) ? 2 : 1;
+  // COUNT includes the occurrences removed by EXDATE.
+  const count = (last - first) / interval + 1;
+  const rule = "RRULE:FREQ=WEEKLY" + (interval === 2 ? ";INTERVAL=2" : "") + ";COUNT=" + count;
+  const lines = [rule];
+  const scheduled = new Set(weeks);
+  for (let week = first + interval; week < last; week += interval) {
+    if (!scheduled.has(week)) lines.push("EXDATE:" + stamp(start + (week - first) * 7 * DAY));
+  }
+  return lines;
+}
+
 function event(entry: CalendarEntry, meeting: Meeting, monday: number, student: string, now: number) {
-  const weeks = [...new Set(meeting.weeks)].sort((a, b) => a - b);
+  const weeks = meeting.weeks.sort((a, b) => a - b);
   const first = meeting.periods[0];
   const last = meeting.periods.at(-1)!;
   const start = instant(monday, weeks[0], meeting.day, minutesOfClock(periodTimes[first - 1][0]));
   const end = instant(monday, weeks[0], meeting.day, minutesOfClock(periodTimes[last - 1][1]));
-  const dates = weeks
-    .slice(1)
-    .map((week) => instant(monday, week, meeting.day, minutesOfClock(periodTimes[first - 1][0])))
-    .map(stamp);
   const description = [
     entry.teacherName && "教师：" + entry.teacherName,
     entry.classNo && "教学班：" + entry.classNo,
@@ -160,7 +172,7 @@ function event(entry: CalendarEntry, meeting: Meeting, monday: number, student: 
     "DTSTAMP:" + stamp(now),
     "DTSTART:" + stamp(start),
     "DTEND:" + stamp(end),
-    ...(dates.length ? ["RDATE:" + dates.join(",")] : []),
+    ...recurrence(weeks, start),
     "SUMMARY:" + escapeText(entry.name),
     "LOCATION:" + escapeText(entry.location || ""),
     "DESCRIPTION:" + escapeText(description),

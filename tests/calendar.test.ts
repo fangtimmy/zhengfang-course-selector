@@ -30,7 +30,8 @@ test("groups contiguous periods into one event per day", () => {
   expect(blocks).toHaveLength(2);
   expect(blocks[0]).toContain("DTSTART:20270222T000000Z");
   expect(blocks[0]).toContain("DTEND:20270222T013500Z");
-  expect(blocks[0]).not.toContain("RDATE:");
+  expect(calendar).not.toContain("RRULE:");
+  expect(calendar).not.toContain("EXDATE:");
   expect(blocks[1]).toContain("DTSTART:20270224T015000Z");
   expect(blocks[1]).toContain("DTEND:20270224T032500Z");
 });
@@ -40,7 +41,10 @@ test("periods that meet in different weeks never share an event", () => {
     ...[1, 2, 3, 4, 5, 6, 7, 8].map((week) => [week, 1, 1] as const),
     ...[9, 10, 11, 12, 13, 14, 15, 16].map((week) => [week, 1, 2] as const),
   ];
-  const [first, second] = events(build([entry(slots)]));
+  const blocks = events(build([entry(slots)]));
+  expect(blocks).toHaveLength(2);
+  const [first, second] = blocks;
+  for (const block of blocks) expect(block).toContain("RRULE:FREQ=WEEKLY;COUNT=8");
   expect(unfold(first)).toContain("周次：1-8周");
   expect(first).toContain("DTSTART:20270222T000000Z");
   expect(first).toContain("DTEND:20270222T004500Z");
@@ -49,7 +53,7 @@ test("periods that meet in different weeks never share an event", () => {
   expect(second).toContain("DTEND:20270419T013500Z");
 });
 
-test("non-contiguous weeks become RDATE occurrences", () => {
+test("alternating weeks use a single biweekly series", () => {
   const calendar = build([
     entry([
       [1, 2, 1],
@@ -60,10 +64,21 @@ test("non-contiguous weeks become RDATE occurrences", () => {
       [5, 2, 2],
     ]),
   ]);
-  const [block] = events(calendar);
+  const blocks = events(calendar);
+  expect(blocks).toHaveLength(1);
+  const [block] = blocks;
   expect(block).toContain("DTSTART:20270223T000000Z");
-  expect(block).toContain("RDATE:20270309T000000Z,20270323T000000Z");
+  expect(block).toContain("DTEND:20270223T013500Z");
+  expect(block).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=3");
+  expect(block).not.toContain("EXDATE:");
   expect(unfold(block)).toContain("DESCRIPTION:教师：张老师\\n教学班：01\\n周次：1\\,3\\,5周\\n学分：4.0");
+});
+
+test("skipped even weeks are excluded without shortening the series", () => {
+  const [block] = events(build([entry([[8, 1, 10], [2, 1, 10], [4, 1, 10], [4, 1, 10]])]));
+  expect(block).toContain("DTSTART:20270301T103000Z");
+  expect(block).toContain("RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4");
+  expect(block.match(/^EXDATE:.*$/gm)).toEqual(["EXDATE:20270329T103000Z"]);
 });
 
 test("Shanghai wall clock times convert to UTC", () => {
@@ -87,7 +102,8 @@ test("events keep a stable UID and stay byte-identical for the same input", () =
   expect(calendar).toBe(build(input));
   expect(events(calendar)).toHaveLength(1);
   expect(calendar).toContain("UID:20260001-D-1-1-2@timetable.zhengfang");
-  expect(calendar).toContain("RDATE:20270301T000000Z");
+  expect(calendar).toContain("RRULE:FREQ=WEEKLY;COUNT=2");
+  expect(calendar).not.toContain("RDATE:");
   expect(buildCalendar(input, { start, student: "20260001", now: now + 1000 })).not.toBe(calendar);
 });
 

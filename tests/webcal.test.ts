@@ -27,6 +27,15 @@ test("exports use the requested class, semester and source, including read-only 
   expect(group).toContain("SUMMARY:数据结构");
   expect(group).toContain("LOCATION:理学楼 301");
   expect(group).toContain("DTSTART:20270223T015000Z");
+  expect(group).toContain("RRULE:FREQ=WEEKLY;COUNT=12");
+  expect(group.match(/^EXDATE:.*$/gm)).toEqual([
+    "EXDATE:20270302T015000Z",
+    "EXDATE:20270316T015000Z",
+    "EXDATE:20270330T015000Z",
+    "EXDATE:20270406T015000Z",
+    "EXDATE:20270420T015000Z",
+    "EXDATE:20270504T015000Z",
+  ]);
   expect(group).not.toContain("课程实践");
   const personal = await (await f.api(endpoint + "format=csv&source=personal")).text();
   expect(personal).toContain("高等数学");
@@ -34,8 +43,12 @@ test("exports use the requested class, semester and source, including read-only 
   expect(f.requests.some((request) => request.startsWith("zzxkyzb"))).toBe(false);
   f.options.closed = true;
   f.options.timetable = [{ kcmc: "实验课", sksj: "星期一第1-2节{1-16周}" }];
-  expect(await (await f.api(ics + "selected")).text()).toContain("SUMMARY:实验课");
-  expect(await (await f.api("/timetable.ics?start=2027-02-22")).text()).toContain("SUMMARY:实验课");
+  for (const url of [ics + "selected", "/timetable.ics?start=2027-02-22"]) {
+    const calendar = await (await f.api(url)).text();
+    expect(calendar.match(/^SUMMARY:实验课$/gm)).toHaveLength(1);
+    expect(calendar).toContain("RRULE:FREQ=WEEKLY;COUNT=16");
+    expect(calendar).not.toContain("EXDATE:");
+  }
 });
 
 test("course list exports preserve academic filters and textbook details", async () => {
