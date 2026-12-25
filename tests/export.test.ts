@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { fixture } from "./school";
 
-test("webcal export requires a session and a week-one Monday, and returns an empty calendar", async () => {
+test("calendar export requires a session and a week-one Monday, and returns an empty calendar", async () => {
   using f = fixture();
-  expect((await f.api("/timetable.ics?start=2027-02-22")).status).toBe(401);
+  const url = "/timetables/export?source=selected&format=ics";
+  expect((await f.api(url + "&start=2027-02-22")).status).toBe(401);
   await f.login();
-  expect((await f.api("/timetable.ics")).status).toBe(400);
-  expect((await f.api("/timetable.ics?start=2027-02-23")).status).toBe(400);
-  const response = await f.api("/timetable.ics?start=2027-02-22");
+  expect((await f.api(url)).status).toBe(400);
+  expect((await f.api(url + "&start=2027-02-23")).status).toBe(400);
+  const response = await f.api(url + "&start=2027-02-22");
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("text/calendar; charset=utf-8");
   expect(response.headers.get("content-disposition")).toContain('filename="timetable.ics"');
@@ -15,6 +16,26 @@ test("webcal export requires a session and a week-one Monday, and returns an emp
   const body = await response.text();
   expect(body.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
   expect(body).not.toContain("BEGIN:VEVENT");
+});
+
+test("the removed webcal subscription endpoint is gone", async () => {
+  using f = fixture();
+  await f.login();
+  for (const url of ["/timetable.ics", "/timetable.ics?start=2027-02-22"]) {
+    expect((await f.api(url)).status).toBe(404);
+  }
+});
+
+test("sources without class times cannot be exported as a calendar", async () => {
+  using f = fixture();
+  await f.login();
+  for (const source of ["academic", "textbooks"]) {
+    const query = "source=" + source + "&year=2026&term=3";
+    const ics = await f.api("/timetables/export?format=ics&start=2027-02-22&" + query);
+    expect(ics.status).toBe(400);
+    expect((await ics.json()).code).toBe("calendar_unsupported");
+    expect((await f.api("/timetables/export?format=csv&" + query)).status).toBe(200);
+  }
 });
 
 test("exports use the requested class, semester and source, including read-only selection", async () => {
@@ -43,7 +64,7 @@ test("exports use the requested class, semester and source, including read-only 
   expect(f.requests.some((request) => request.startsWith("zzxkyzb"))).toBe(false);
   f.options.closed = true;
   f.options.timetable = [{ kcmc: "实验课", sksj: "星期一第1-2节{1-16周}" }];
-  for (const url of [ics + "selected", "/timetable.ics?start=2027-02-22"]) {
+  for (const url of [ics + "selected"]) {
     const calendar = await (await f.api(url)).text();
     expect(calendar.match(/^SUMMARY:实验课$/gm)).toHaveLength(1);
     expect(calendar).toContain("RRULE:FREQ=WEEKLY;COUNT=16");

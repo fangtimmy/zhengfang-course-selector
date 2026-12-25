@@ -6,7 +6,7 @@ import { Button } from "../../components/ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, DialogDescription } from "../../components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
-import { maxJieci, WEBCAL_START_DEFAULT, WEBCAL_START_KEY } from "../../shared/constants";
+import { ICS_START_DEFAULT, ICS_START_KEY, maxJieci } from "../../shared/constants";
 import type { Course, Source } from "../../../../server/client/course-query";
 import { timetableRequest, type Form } from "../query/query";
 
@@ -20,24 +20,16 @@ export function TimetableExportDialog({ source, form, courses, onClose }: {
 }) {
   const app = useAppContext();
   const snap = useSnapshot(state);
-  const [start, setStart] = useState(() => window.localStorage.getItem(WEBCAL_START_KEY) || WEBCAL_START_DEFAULT);
+  const [start, setStart] = useState(() => window.localStorage.getItem(ICS_START_KEY) || ICS_START_DEFAULT);
   const [busy, setBusy] = useState<Format | null>(null);
-  const [copied, setCopied] = useState(false);
   const scheduled = courses.filter((course) => course.meetings.some((meeting) =>
     meeting.weeks.length && meeting.periods.some((period) => period >= 1 && period <= maxJieci),
   )).length;
   const validStart = start && new Date(start).getUTCDay() === 1;
 
   useEffect(() => {
-    if (validStart) window.localStorage.setItem(WEBCAL_START_KEY, start);
-    setCopied(false);
+    if (validStart) window.localStorage.setItem(ICS_START_KEY, start);
   }, [start, validStart]);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 2000);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
 
   function exportUrl(format: Format) {
     const url = new URL("/api/v1/timetables/export", window.location.origin);
@@ -78,17 +70,6 @@ export function TimetableExportDialog({ source, form, courses, onClose }: {
     }
   }
 
-  async function copy() {
-    try {
-      const url = exportUrl("ics");
-      url.searchParams.set("refresh", "1");
-      await navigator.clipboard.writeText("webcal://" + url.host + url.pathname + url.search);
-      setCopied(true);
-    } catch (error) {
-      app.showError(error);
-    }
-  }
-
   return (
     <Dialog
       open
@@ -107,15 +88,15 @@ export function TimetableExportDialog({ source, form, courses, onClose }: {
         {scheduled > 0 && (
           <DialogPanel className="py-2">
             <Field>
-              <FieldLabel htmlFor="webcal-start">第 1 周周一</FieldLabel>
+              <FieldLabel htmlFor="ics-start">第 1 周周一</FieldLabel>
               <Input
-                id="webcal-start"
+                id="ics-start"
                 type="date"
                 value={start}
                 onChange={(event) => setStart(event.target.value)}
               />
               <FieldDescription>
-                {validStart ? "WebCal 订阅会从本机服务读取当前账号的课表。" : "请选择开学第一周的周一。"}
+                {validStart ? "日历会以这一天为第 1 周周一生成本学期日程。" : "请选择开学第一周的周一。"}
               </FieldDescription>
             </Field>
           </DialogPanel>
@@ -125,14 +106,9 @@ export function TimetableExportDialog({ source, form, courses, onClose }: {
             下载 CSV
           </Button>
           {scheduled > 0 && (
-            <>
-              <Button variant="outline" onClick={copy} disabled={!validStart}>
-                {copied ? "已复制" : "复制订阅链接"}
-              </Button>
-              <Button onClick={() => download("ics")} loading={busy === "ics"} disabled={!validStart || !!busy}>
-                下载 .ics
-              </Button>
-            </>
+            <Button onClick={() => download("ics")} loading={busy === "ics"} disabled={!validStart || !!busy}>
+              下载 .ics
+            </Button>
           )}
         </DialogFooter>
       </DialogPopup>

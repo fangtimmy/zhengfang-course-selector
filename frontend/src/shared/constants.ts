@@ -4,5 +4,5 @@ export const maxJieci = 13;
 export const LEFT_WIDTH_KEY = "jwxt.leftPaneWidth";
 export const SIDEBAR_COLLAPSED_KEY = "jwxt.sidebarCollapsed";
 export const ACTIVITY_HEIGHT_KEY = "jwxt.activityHeight";
-export const WEBCAL_START_KEY = "jwxt.webcalStart";
-export const WEBCAL_START_DEFAULT = "2027-02-22";
+export const ICS_START_KEY = "jwxt.icsStart";
+export const ICS_START_DEFAULT = "2027-02-22";

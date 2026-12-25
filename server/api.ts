@@ -378,14 +378,16 @@ export function createApi(session = new Session()) {
     if (d.refresh === "1") changed();
     return table;
   });
-  async function exportTimetable(c: Context, legacy = false) {
+  async function exportTimetable(c: Context) {
     const sessionId = c.req.header("X-Session-Id") ?? session.id;
     if (sessionId !== session.id)
       throw new ApiError("当前账号已切换，请重新获取会话", "session_changed", 409);
     const raw = c.req.query();
-    const parsed = exportSchema.safeParse(legacy ? { source: "selected", ...raw, format: "ics" } : raw);
+    const parsed = exportSchema.safeParse(raw);
     if (!parsed.success) throw new ApiError("请选择有效的课表来源和导出格式");
     const params = parsed.data;
+    if (params.format === "ics" && (params.source === "academic" || params.source === "textbooks"))
+      throw new ApiError("该课表来源没有上课时间，无法导出日历", "calendar_unsupported");
     const input = querySchema.safeParse({ ...params, refresh: params.refresh === "1" });
     if (!input.success) throw new ApiError("请提供该课表来源所需的学年、学期和班级");
     const start = params.format === "ics" ? weekOneMonday(params.start) : null;
@@ -397,11 +399,10 @@ export function createApi(session = new Session()) {
     return timetableFile(result, params, student, start);
   }
   api.get("/timetables/export", (c) => exportTimetable(c));
-  api.get("/timetable.ics", (c) => exportTimetable(c, true));
   const exportDoc = z.toJSONSchema(exportSchema, { io: "input" });
   paths["/timetables/export"] = {
     get: {
-      summary: "按课表查询条件导出 CSV 或 iCalendar，日历需提供第 1 周周一",
+      summary: "按课表查询条件导出 CSV 或 iCalendar，日历需提供第 1 周周一，仅限含上课时间的来源",
       parameters: Object.entries(exportDoc.properties || {}).map(([name, schema]) => ({
         name, in: "query", schema, required: exportDoc.required?.includes(name),
       })),
@@ -410,24 +411,6 @@ export function createApi(session = new Session()) {
           description: "课表文件",
           content: { "text/csv": { schema: { type: "string" } }, "text/calendar": { schema: { type: "string" } } },
         },
-        default: errorResponse,
-      },
-    },
-  };
-  paths["/timetable.ics"] = {
-    get: {
-      summary: "导出已选课表为 iCalendar，start 为第 1 周周一（YYYY-MM-DD），可通过 webcal:// 订阅",
-      parameters: [
-        {
-          name: "start",
-          in: "query",
-          required: true,
-          description: "第 1 周周一，例如 2027-02-22",
-          schema: { type: "string", format: "date" },
-        },
-      ],
-      responses: {
-        200: { description: "iCalendar 文件", content: { "text/calendar": { schema: { type: "string" } } } },
         default: errorResponse,
       },
     },
