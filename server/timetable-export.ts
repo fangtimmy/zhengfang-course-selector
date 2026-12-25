@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { buildCalendar, type CalendarEntry } from "./calendar";
+import { buildCalendar, shortHash, type CalendarEntry } from "./calendar";
 import { type Course, type QueryResult, sourceSchema } from "./client/course-query";
 import { academicCourses } from "../shared/timetable";
 
@@ -19,7 +19,7 @@ function calendarEntries(course: Course): CalendarEntry[] {
   const groups = Map.groupBy(course.meetings, (meeting) => JSON.stringify([meeting.location, meeting.teacher]));
   return Array.from(groups, ([key, meetings]) => ({
     name: course.name,
-    kchId: groups.size === 1 ? course.id : course.id + "-" + Bun.hash(key).toString(16),
+    kchId: groups.size === 1 ? course.id : course.id + "-" + shortHash(key, 8),
     classNo: course.section,
     creditText: course.credits?.toString(),
     teacherName: meetings[0].teacher,

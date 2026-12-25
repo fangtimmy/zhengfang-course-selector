@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ApiError } from "./jobs";
 
 type Slot = readonly [week: number, day: number, period: number];
@@ -63,6 +64,11 @@ function stamp(time: number) {
 
 export function escapeText(value: string) {
   return value.replace(/[\\;,\n]/g, (char) => (char === "\n" ? "\\n" : "\\" + char)).replace(/\r/g, "");
+}
+
+/** Stable across platforms, runtimes and process restarts. */
+export function shortHash(value: string, length = 16) {
+  return createHash("sha256").update(value).digest("hex").slice(0, length);
 }
 
 /** RFC 5545 content lines are folded at 75 octets without splitting UTF-8. */
@@ -149,12 +155,24 @@ function recurrence(weeks: readonly number[], start: number) {
   return lines;
 }
 
+/**
+ * iCloud returns 400 for events whose UID (also used as the resource name) exceeds 255 octets, and
+ * some sources use a 256 character doJxbId. Keep the UID short, ASCII only and stable per meeting.
+ */
+function uidOf(student: string, entry: CalendarEntry, day: number, first: number, last: number) {
+  const owner = student.replace(/[^A-Za-z0-9._-]/g, "") || "zf";
+  const course = entry.doJxbId || entry.kchId || entry.name;
+  const digest = shortHash([student, course, day, first, last].join("\u0000"));
+  return [owner, day, first, last, digest].join("-") + "@timetable.zhengfang";
+}
+
 function event(entry: CalendarEntry, meeting: Meeting, monday: number, student: string, now: number) {
   const weeks = meeting.weeks.sort((a, b) => a - b);
+  const day = meeting.day;
   const first = meeting.periods[0];
   const last = meeting.periods.at(-1)!;
-  const start = instant(monday, weeks[0], meeting.day, minutesOfClock(periodTimes[first - 1][0]));
-  const end = instant(monday, weeks[0], meeting.day, minutesOfClock(periodTimes[last - 1][1]));
+  const start = instant(monday, weeks[0], day, minutesOfClock(periodTimes[first - 1][0]));
+  const end = instant(monday, weeks[0], day, minutesOfClock(periodTimes[last - 1][1]));
   const description = [
     entry.teacherName && "教师：" + entry.teacherName,
     entry.classNo && "教学班：" + entry.classNo,
@@ -163,12 +181,9 @@ function event(entry: CalendarEntry, meeting: Meeting, monday: number, student: 
   ]
     .filter(Boolean)
     .join("\n");
-  const uid = [student, entry.doJxbId || entry.kchId || entry.name, meeting.day, first, last]
-    .join("-")
-    .replace(/[\r\n]/g, "");
   return [
     "BEGIN:VEVENT",
-    "UID:" + escapeText(uid) + "@timetable.zhengfang",
+    "UID:" + uidOf(student, entry, day, first, last),
     "DTSTAMP:" + stamp(now),
     "DTSTART:" + stamp(start),
     "DTEND:" + stamp(end),

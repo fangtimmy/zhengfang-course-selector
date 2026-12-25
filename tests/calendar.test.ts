@@ -101,10 +101,31 @@ test("events keep a stable UID and stay byte-identical for the same input", () =
   const calendar = build(input);
   expect(calendar).toBe(build(input));
   expect(events(calendar)).toHaveLength(1);
-  expect(calendar).toContain("UID:20260001-D-1-1-2@timetable.zhengfang");
+  expect(calendar).toMatch(/UID:20260001-1-1-2-[0-9a-f]{16}@timetable\.zhengfang\r\n/);
   expect(calendar).toContain("RRULE:FREQ=WEEKLY;COUNT=2");
   expect(calendar).not.toContain("RDATE:");
   expect(buildCalendar(input, { start, student: "20260001", now: now + 1000 })).not.toBe(calendar);
+});
+
+test("UIDs stay within 255 octets for long doJxbId values and unsafe characters", () => {
+  const longId = "202531400222-" + "a1b2c3d4".repeat(32) + '["080900X140B005"\\,"课程"]';
+  const calendar = build([
+    entry([[1, 1, 1], [1, 1, 2]], { doJxbId: longId }),
+    entry([[1, 1, 1], [1, 1, 2]], { doJxbId: longId + "-2", name: "另一门课" }),
+  ]);
+  const uids = calendar.match(/^UID:(.*)$/gm)!.map((line) => line.slice(4));
+  expect(uids).toHaveLength(2);
+  expect(new Set(uids).size).toBe(2);
+  for (const uid of uids) {
+    expect(new TextEncoder().encode(uid).length).toBeLessThanOrEqual(255);
+    expect(uid).toMatch(/^[A-Za-z0-9._@-]+$/);
+  }
+});
+
+test("different meetings of one course get different UIDs", () => {
+  const [first, second] = events(build([entry([[1, 1, 1], [1, 1, 2], [1, 2, 1], [1, 2, 2]])]));
+  const uid = (block: string) => block.match(/^UID:(.*)$/m)![1];
+  expect(uid(first)).not.toBe(uid(second));
 });
 
 test("an empty timetable yields a valid empty calendar", () => {
